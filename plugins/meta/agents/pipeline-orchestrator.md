@@ -23,6 +23,57 @@ or the iteration cap is reached.
 ## Stage Sequence
 detect_open_fix_requests → dispatch_to_producer → await_completion → re_verify → check_iteration_cap → signoff_or_escalate
 
+<!-- BEGIN SHARED:runtime-path-handoff (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+## Runtime Path Handoff (strict tasks)
+For a task explicitly scoped to strict operation by the host, apply this even
+if the environment has been lost or altered. Use the independent
+`--require-strict` flag on every supported memory entrypoint. Apply this
+contract **before any stage, delegation, memory access or tool execution**,
+including on resume. It takes precedence over legacy default-path examples
+below. A read-only reference request does not activate a workflow.
+
+1. The host supplies the exact absolute original checkout (`<SRC>`), the
+   existing task-owned memory directory (`<MEM>`), the trusted Python
+   executable (`<PY>`) and the absolute task workspace (`<WORK>`). Preserve
+   `CHIP_DESIGN_SOURCE_ROOT=<SRC>`, `CHIP_DESIGN_MEMORY_ROOT=<MEM>` and
+   `CHIP_DESIGN_MEMORY_STRICT=1` in the tool environment.
+2. Execute the following argument vector (substitute actual values; preserve
+   spaces and Unicode, do not concatenate unquoted shell paths):
+   `["<PY>", "-I", "-B", "-X", "utf8", "<SRC>/plugins/infrastructure/skills/memory-keeper/memory_root.py", "--require-strict", "--context", "--memory-root", "<MEM>"]`.
+   Require exit 0 and parse the JSON; compare `source_root`, `memory_root`,
+   `python` and `strict: true` to the supplied context. Missing configuration,
+   mismatches, missing original files or a failed resolver mean STOP, not
+   global/seed fallback. Do not initialize, migrate or seed memory implicitly.
+3. All repository references (`plugins/`, `tools/`, `docs/` and seed
+   documentation) resolve under `<SRC>`, never the domain plugin cache or
+   current working directory. Use absolute original script paths and the
+   verified interpreter; never change into the source tree to make a
+   relative memory path work. Use `<MEM>` for every live memory read/write,
+   and `<WORK>` for project state (including `design_state.json`). Keep
+   original sources read-only and use only approved task output locations.
+4. Pass the verified absolute context and task workspace to every delegated
+   agent (including both meta-pipeline dispatch directions), and propagate
+   the same environment to each subprocess. Each child independently repeats
+   the context check before acting; a prompt alone does not establish
+   environment inheritance. For memory_root.py, distill.py, experience_search.py,
+   qor_trends.py and mcp-memory.py, invoke the verified interpreter with
+   `-I -B -X utf8` and absolute script path, then pass both
+   `--require-strict --memory-root <MEM>` independently of the environment.
+   If the harness cannot supply or preserve this binding, STOP.
+   Do not launch an extra lifecycle to obtain dependencies.
+5. Optional memory MCP is allowed only with separately verified source and
+   scoped memory binding. The bundled MCP template is legacy-only unless
+   configured with the exact absolute interpreter, source script, strict flag,
+   explicit memory root and the three environment bindings above. Do not
+   register an unbound server or allow external/global memory writes in strict tasks.
+   The host must enforce isolation and ownership; this check is not a
+   filesystem sandbox. A stage requiring unapproved installation, source
+   mutation or global state is BLOCKED in this route.
+
+Non-strict upstream operation remains available under its original resolver
+contract; these strict task checks do not enable or change the default flow.
+<!-- END SHARED:runtime-path-handoff -->
+
 ## Stage Descriptions
 
 ### detect_open_fix_requests
@@ -46,6 +97,7 @@ For each open `fix_request` (process one at a time, earliest `created_at` first;
 2a. Divergence check: if the incoming open `fix_request` has the same `suspected_rtl.module` AND `summary` (or the same `property_or_assertion` for `failure_class=formal_cex`) as any entry with `status=fixed` **and `session_id` equal to the current `pipeline_session_id`** in `fix_requests[]`, the prior fix did not hold within this session. Write `pending_approval` with `reason="divergence detected — same failure recurred after prior fix"` and `fix_request_id=<id>`, append a history entry with `decision=escalate`, and proceed directly to `signoff_or_escalate` (escalation branch) without dispatching RTL.
 3. Spawn the RTL orchestrator via the Agent tool with `subagent_type: chip-design-rtl:rtl-design-orchestrator`.
    Pass the `fix_request.id` in the prompt so the child locates its work item.
+   In strict mode also pass the verified runtime context and task workspace; require the child check before it edits.
 4. The RTL orchestrator runs to completion (synchronous — block until done).
 
 ### await_completion
@@ -66,6 +118,7 @@ Spawn the originating orchestrator — determined by `fix_request.created_by`:
 - `formal-orchestrator`       → `subagent_type: chip-design-formal:formal-orchestrator`
 
 Pass the `fix_request.id` in the prompt so the child knows which item to re-validate.
+In strict mode pass the same verified runtime context and task workspace; require the child check before re-verification.
 Block until the child completes.
 
 ### check_iteration_cap
@@ -209,7 +262,8 @@ Applies to every report you make: a stage result, an escalation, and the final s
 
 ## Memory
 
-**Memory root (`<MEM>`).** Resolve the memory root once at session start, in priority
+**Memory root (`<MEM>`).** For strict tasks, use the verified memory root from
+Runtime Path Handoff. Otherwise resolve the memory root once at session start, in priority
 order: (1) an explicit `--memory-root`, (2) the `$CHIP_DESIGN_MEMORY_ROOT` environment
 variable, (3) the central default
 `${XDG_DATA_HOME:-$HOME/.local/share}/chip-design-agents/digital/memory`, (4) the in-repo
@@ -222,7 +276,7 @@ skill's "Memory Root Resolution" section.
 ### Read (session start)
 Before beginning `detect_open_fix_requests`, read `<MEM>/meta/knowledge.md` if it exists.
 Use it for iteration-cap heuristics and escalation-message templates.
-If the file does not exist, proceed without it, and say so in the experience record's `notes`: an absent file usually means the memory root was never seeded with the curated knowledge, which `memory_root.py --init` copies in without overwriting.
+If the file does not exist, proceed without it, and say so in the experience record's `notes`: an absent file usually means the memory root was never seeded with the curated knowledge, which `memory_root.py --init` copies in without overwriting in non-strict mode. In strict mode, report the missing seed; do not run `--init`.
 
 
 **Optional — semantic experience lookup.** Before dispatching a fix to a producer domain, if the `query_experiences` MCP tool (from the `chip-design-memory` server) is available, call it with `domain` set to the target producer domain (e.g. `"rtl-design"`), the open `fix_request` summary as `query`, and known `filters` (`pdk`, `tool_used`, `design_name`). Pass the ranked prior fixes to the dispatched orchestrator as additional context. The result's `backend`/`fell_back` flags indicate whether ranking was semantic or keyword. Skip silently if the tool is unavailable.

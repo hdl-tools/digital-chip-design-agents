@@ -35,6 +35,38 @@ python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --init
 or pass `--memory-root ./memory` to the scripts. Throughout this document, `<MEM>` denotes the
 resolved root; orchestrators use the resolved absolute path, not the literal `memory/` directory.
 
+For isolated task runtimes, set `CHIP_DESIGN_MEMORY_STRICT=1` and set
+`CHIP_DESIGN_MEMORY_ROOT` to an existing, canonical absolute directory owned by
+that task, outside the source checkout. Also set `CHIP_DESIGN_SOURCE_ROOT` to
+the canonical absolute path of the original full source checkout (not a plugin
+cache root). The resolver rejects a different source tree in every strict call.
+A supplied explicit path must identify
+the same directory; relative paths, missing roots, links, reparse points,
+hardlinked files and write-probe errors are rejected. Strict resolution does
+not seed or migrate memory, and `--init` is refused. The caller must pass the
+same environment to child tools and the resolved absolute path to every agent.
+Prepare any required seed knowledge in the task's isolated directory before
+invocation; do not copy private global state. This is a filesystem preflight,
+not protection against concurrent writers or arbitrary agent/tool file access:
+the host must enforce isolation independently. In strict mode, invoke the
+original resolver with `--require-strict --context --memory-root PATH` to obtain JSON containing `source_root`,
+`memory_root`, `python`, and `strict: true`. Before a child starts, supply
+those values and the same absolute task workspace in the prompt and preserve
+the three `CHIP_DESIGN_*` environment variables in its tool processes. Each
+child must re-run the original resolver with `--require-strict --context --memory-root PATH`
+and compare the whole context before reads, writes or tools. A missing strict
+flag is an error, not a request to initialize central memory. Every isolated
+call of the resolver, distill, experience search, QoR or memory MCP must use
+`--require-strict --memory-root PATH` (independent of environment inheritance),
+the trusted absolute Python with `-I -B -X utf8`, and the verified original
+script path. A SOURCE binding without strict mode is rejected. Complete loss
+of both intent and all bindings is indistinguishable from legacy operation;
+the host must preserve the independent argument and enforce isolation.
+Use absolute script paths under `source_root`; do not change to the checkout
+as a working directory. Legacy non-strict commands remain supported.
+Non-strict configured roots
+also fail rather than falling back when creation fails.
+
 ## Two-Tier Design
 
 ### Tier 1 — `experiences.jsonl`
@@ -257,6 +289,11 @@ python3 tools/experience_search.py --domain synthesis --reindex
 ```
 
 ### MCP memory server
+
+The bundled MCP template is legacy-only unless configured explicitly for a strict
+scope: absolute trusted interpreter with `-I -B -X utf8`, original server script,
+`--require-strict --memory-root PATH`, and all three `CHIP_DESIGN_*` bindings.
+The server verifies the strict scope before accepting protocol requests.
 
 `plugins/infrastructure/tools/mcp-memory.py` exposes the same search as an MCP
 stdio tool, `query_experiences`, following the protocol of the EDA tool adapters

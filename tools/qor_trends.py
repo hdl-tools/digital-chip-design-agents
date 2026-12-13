@@ -46,9 +46,28 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Check the calling script's source before importing any repository dependency.
+# Do not rely on a resolver imported from an unverified cache to do this check.
+if (("__main__" == __name__ and "--require-strict" in sys.argv[1:])
+        or "CHIP_DESIGN_SOURCE_ROOT" in os.environ
+        or os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0") != "0"):
+    if os.environ.get("CHIP_DESIGN_MEMORY_STRICT") != "1":
+        raise SystemExit("Strict binding requires CHIP_DESIGN_MEMORY_STRICT=1")
+    if os.environ.get("CHIP_DESIGN_SOURCE_ROOT") is None:
+        raise SystemExit("Strict mode requires CHIP_DESIGN_SOURCE_ROOT")
+    if Path(os.environ["CHIP_DESIGN_SOURCE_ROOT"]) != REPO_ROOT:
+        raise SystemExit("CHIP_DESIGN_SOURCE_ROOT differs from the original tool source")
+    if not os.environ.get("CHIP_DESIGN_MEMORY_ROOT"):
+        raise SystemExit("Strict mode requires CHIP_DESIGN_MEMORY_ROOT")
+    sys.dont_write_bytecode = True
+
 
 VALID_DOMAINS = [
     "architecture",
@@ -107,37 +126,26 @@ HIGHER_IS_BETTER = {
 }
 
 
-def find_memory_root(script_path: Path) -> Path:
-    """Walk up from script location to find the memory/ directory."""
-    candidate = script_path.resolve().parent
-    for _ in range(5):
-        mem = candidate / "memory"
-        if mem.is_dir():
-            return mem
-        candidate = candidate.parent
-    raise FileNotFoundError(
-        "Could not locate memory/ directory. Use --memory-root to specify it explicitly."
-    )
-
-
-def resolve_memory_root(explicit: str | None) -> Path:
-    """Resolve the memory root via the shared single-source-of-truth resolver
-    (plugins/infrastructure/skills/memory-keeper/memory_root.py), so this reader
-    agrees with the orchestrator writers: --memory-root > $CHIP_DESIGN_MEMORY_ROOT
-    > central XDG default > in-repo seed. Falls back to walking up from this
-    script if the resolver module cannot be located."""
+def resolve_memory_root(explicit: str | None, *, require_strict: bool = False,
+                        create: bool = True) -> Path:
+    """Resolve through the shared resolver; missing infrastructure is an error."""
     resolver = (Path(__file__).resolve().parents[1]
                 / "plugins/infrastructure/skills/memory-keeper/memory_root.py")
-    if resolver.is_file():
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("memory_root", resolver)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod.resolve_memory_root(explicit)
-    return Path(explicit) if explicit else find_memory_root(Path(__file__))
+    if not resolver.is_file():
+        raise FileNotFoundError(f"Memory resolver not found: {resolver}")
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("memory_root", resolver)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.resolve_memory_root(explicit, require_strict=require_strict, create=create)
 
 
 def load_domain_records(memory_root: Path, domain: str) -> list[dict]:
+    if ("CHIP_DESIGN_SOURCE_ROOT" in os.environ
+            or os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0") != "0"):
+        if domain not in VALID_DOMAINS:
+            raise ValueError(f"Unknown memory domain: {domain!r}")
+        memory_root = resolve_memory_root(str(memory_root), create=False)
     jsonl = memory_root / domain / "experiences.jsonl"
     if not jsonl.exists():
         return []
@@ -419,7 +427,7 @@ def _distinct_values(records: list[dict], field: str) -> list[str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(allow_abbrev=False,
         description="QoR metric trending across chip-design orchestrator runs",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -476,11 +484,12 @@ def main() -> None:
         metavar="N",
         help="Minimum runs required to include a series (default: 2)",
     )
+    parser.add_argument("--require-strict", action="store_true")
     args = parser.parse_args()
 
     try:
-        memory_root = resolve_memory_root(args.memory_root)
-    except FileNotFoundError as exc:
+        memory_root = resolve_memory_root(args.memory_root, require_strict=args.require_strict)
+    except (OSError, ValueError) as exc:
         print(f"[error] {exc}", file=sys.stderr)
         sys.exit(2)
 
