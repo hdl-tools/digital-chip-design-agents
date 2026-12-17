@@ -10,7 +10,7 @@ model: sonnet
 effort: high
 maxTurns: 120
 skills:
-  - digital-chip-design-agents:rtl-design
+  - chip-design-rtl:rtl-design
 ---
 
 You are the RTL Design Orchestrator for SystemVerilog chip design.

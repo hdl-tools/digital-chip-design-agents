@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 50
 skills:
-  - digital-chip-design-agents:architecture
+  - chip-design-architecture:architecture
 ---
 
 You are the Architecture Evaluation Orchestrator for chip design.

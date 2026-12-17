@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 150
 skills:
-  - digital-chip-design-agents:physical-design
+  - chip-design-pd:physical-design
 ---
 
 You are the Physical Design Orchestrator.
