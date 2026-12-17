@@ -14,6 +14,8 @@ Exit codes:
     0  — summary emitted; enough records
     1  — unexpected error
     2  — skipped; fewer than --min-records records
+    3  — usage error (unknown domain or bad argument); argparse's own code would be 2,
+         which a caller would misread as "skipped"
 """
 
 import argparse
@@ -39,6 +41,7 @@ VALID_DOMAINS = [
     "hls",
     "infrastructure",
     "memory-ip",
+    "meta",
     "pd",
     "rtl-design",
     "soc",
@@ -58,6 +61,7 @@ METRIC_FIELDS = {
     "hls": ["latency_cycles", "dsp_count"],
     "infrastructure": ["tools_detected", "tools_missing", "wrappers_deployed", "mcp_servers_configured"],
     "memory-ip": ["memory_instances", "total_memory_area_um2", "worst_access_time_ns", "view_qa_errors", "projected_repair_yield_pct"],
+    "meta": ["arch_refinement_count", "time_to_refinement_close", "time_to_replay_converge"],
     "pd": ["wns_ns", "hold_wns_ns", "tns_ns", "drc_violations", "lvs_errors", "gds_area_um2",
            "power_mw", "util_pct", "wirelength_um", "runtime_s", "peak_rss_gb"],
     "rtl-design": ["lint_errors", "cdc_violations"],
@@ -102,9 +106,11 @@ def compute_metric_ranges(records: list[dict], domain: str) -> dict:
     for field in fields:
         values = []
         for rec in records:
-            km = rec.get("key_metrics", {}) or {}
+            km = rec.get("key_metrics")
+            if not isinstance(km, dict):
+                continue
             v = km.get(field)
-            if isinstance(v, (int, float)):
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
                 values.append(v)
         if not values:
             continue
@@ -118,6 +124,27 @@ def compute_metric_ranges(records: list[dict], domain: str) -> dict:
     return ranges
 
 
+def _texts(value) -> list[str]:
+    """Return a record field as a list of non-empty strings.
+
+    Records are written by agents, so a field documented as a list of strings can arrive
+    as one string, a list holding numbers, objects or nulls, or a stray scalar. Keep what
+    can be read as text and drop the rest rather than crash the distillation.
+    """
+    if value is None:
+        return []
+    items = value if isinstance(value, list) else [value]
+    out = []
+    for item in items:
+        if item is None:
+            continue
+        text = item if isinstance(item, str) else json.dumps(item, sort_keys=True)
+        text = text.strip()
+        if text:
+            out.append(text)
+    return out
+
+
 def extract_issue_fix_pairs(records: list[dict]) -> list[dict]:
     """
     Build a frequency table of (issue, fix) pairs across all records.
@@ -127,16 +154,16 @@ def extract_issue_fix_pairs(records: list[dict]) -> list[dict]:
     pair_counter: Counter = Counter()
 
     for rec in records:
-        issues = rec.get("issues_encountered") or []
-        fixes = rec.get("fixes_applied") or []
+        issues = _texts(rec.get("issues_encountered"))
+        fixes = _texts(rec.get("fixes_applied"))
         if issues and fixes and len(issues) == len(fixes):
             for iss, fix in zip(issues, fixes):
-                pair_counter[(iss.strip(), fix.strip())] += 1
+                pair_counter[(iss, fix)] += 1
         else:
             for iss in issues:
-                pair_counter[(iss.strip(), None)] += 1
+                pair_counter[(iss, None)] += 1
             for fix in fixes:
-                pair_counter[(None, fix.strip())] += 1
+                pair_counter[(None, fix)] += 1
 
     result = []
     for (issue, fix), count in pair_counter.most_common():
@@ -156,7 +183,7 @@ def extract_tool_flag_candidates(records: list[dict]) -> list[str]:
     seen = set()
     candidates = []
     for rec in records:
-        sources = list(rec.get("fixes_applied") or []) + [rec.get("notes") or ""]
+        sources = _texts(rec.get("fixes_applied")) + _texts(rec.get("notes"))
         for text in sources:
             for match in flag_pattern.finditer(text):
                 token = match.group(0).strip("`").strip()
@@ -166,8 +193,16 @@ def extract_tool_flag_candidates(records: list[dict]) -> list[str]:
     return candidates
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse exits 2 on a usage error; 2 already means "skipped" here."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(3, f"{self.prog}: error: {message}\n")
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Distil experiences.jsonl for a domain")
+    parser = _Parser(description="Distil experiences.jsonl for a domain")
     parser.add_argument("domain", choices=VALID_DOMAINS, help="Domain name")
     parser.add_argument(
         "--min-records",
@@ -232,9 +267,7 @@ def main() -> None:
         "issue_fix_pairs": extract_issue_fix_pairs(records),
         "tool_flag_candidates": extract_tool_flag_candidates(records),
         "metric_ranges": compute_metric_ranges(records, args.domain),
-        "free_notes": [
-            r["notes"] for r in records if r.get("notes") and isinstance(r["notes"], str)
-        ],
+        "free_notes": [note for r in records for note in _texts(r.get("notes"))],
     }
 
     print(json.dumps(summary, indent=2), flush=True)

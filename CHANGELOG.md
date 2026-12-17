@@ -20,6 +20,45 @@
   MBIST controllers and TAP/boundary-scan cells are, by decision.
 - **One compression rule.** Compression is decided at `dft_architecture` from the ATE budget
   (above 100K flip-flops when none is given), replacing the contradictory 1M / 100K thresholds.
+### issue #162: installer, memory-tool and docs fixes
+
+#### Fixed
+
+- **Copilot lost the infrastructure skill.** All three installers named each
+  `.github/instructions/` file after the plugin, so the infrastructure plugin's two skills both
+  wrote `infrastructure.instructions.md` and only memory-keeper survived. A plugin with more
+  than one skill now gets one file per skill (`memory-keeper.instructions.md`); every other file
+  keeps its name.
+- **`meta` memory can be distilled.** `distill.py` (and through it `experience_search` and the
+  `chip-design-memory` MCP server) now accepts `meta`, which the pipeline-orchestrator writes
+  and the resolver's reminder counts; `distill.py meta --mark-distilled` clears the reminder.
+- **`distill.py` exit codes.** A usage error (such as an unknown domain) now exits 3, not
+  argparse's 2, which already meant "skipped, too few records".
+- **`distill.py` tolerates record drift.** Non-string `issues_encountered` items, a string
+  `fixes_applied`, list `notes`, non-object `key_metrics` and boolean metrics no longer crash it.
+- **MCP timeouts stop the tool.** `mcp-adapter.py` starts each wrapper in its own process
+  group and, on timeout, terminates the whole group, so the EDA tool the wrapper launched no
+  longer keeps running (and holding a licence). The call also no longer blocks until that tool
+  exits on its own.
+- **`memory_root.py --init` reports what it seeded** on a fresh root instead of
+  `(none — all present)`.
+- **Codex global target.** Codex reads `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`),
+  not `~/.codex/instructions.md`. The installers write there, and into the project `AGENTS.md`,
+  only between `digital-chip-design-agents` BEGIN/END markers, keeping the rest of the file.
+  Delete a `~/.codex/instructions.md` an earlier release wrote; Codex never read it.
+
+#### Docs
+
+- `docs/INSTALL.md` Option C now installs `chip-design-infrastructure` (required: it carries
+  the memory resolver) and `chip-design-meta` first (from #161).
+- `README.md` gives the central memory root instead of the repository's `memory/`.
+- `FUTURE_WORK.md` item 10 counts 12 `failure_class` values.
+
+#### Tests
+
+- `tests/test_installers.py` runs `install.sh`, `bin/install.mjs` and the Python embedded in
+  `install.ps1` against a temporary HOME for the Copilot and Codex targets.
+- New `distill.py`, `memory_root.py --init` and process-group timeout tests.
 ### issue #156: agents and skills reference each other by plugin name
 
 #### Fixed

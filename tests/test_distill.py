@@ -12,8 +12,8 @@ DISTILL = Path(__file__).resolve().parents[1] / \
 
 
 def test_every_valid_domain_has_metric_fields(distill):
-    # The 14 design domains + infrastructure must each be registered.
-    assert len(distill.VALID_DOMAINS) == 15
+    # The 14 design domains, infrastructure and meta must each be registered.
+    assert len(distill.VALID_DOMAINS) == 16
     for dom in distill.VALID_DOMAINS:
         assert dom in distill.METRIC_FIELDS, f"{dom} missing from METRIC_FIELDS"
     assert "infrastructure" in distill.VALID_DOMAINS
@@ -112,5 +112,45 @@ def test_main_emits_summary_when_enough_records(tmp_path):
 
 def test_main_rejects_unknown_domain(tmp_path):
     res = _run("not-a-domain", tmp_path / "memory")
-    assert res.returncode == 2          # argparse choices error
+    # #162: a usage error must not share exit code 2 ("skipped, too few records").
+    assert res.returncode == 3
     assert "invalid choice" in res.stderr
+
+
+def test_meta_can_be_distilled_and_marked(tmp_path):
+    """#162: the pipeline orchestrator writes meta/experiences.jsonl and the resolver
+    reminds about it, so --mark-distilled must accept meta or the reminder never clears."""
+    mem = tmp_path / "memory" / "meta"
+    mem.mkdir(parents=True)
+    rec = {"timestamp": "2026-03-01T00:00:00Z", "key_metrics": {"arch_refinement_count": 1}}
+    (mem / "experiences.jsonl").write_text(json.dumps(rec) + "\n")
+    res = _run("meta", tmp_path / "memory", min_records=1)
+    assert res.returncode == 0, res.stderr
+    assert "arch_refinement_count" in json.loads(res.stdout)["metric_ranges"]
+    marked = subprocess.run(
+        [sys.executable, str(DISTILL), "meta", "--memory-root", str(tmp_path / "memory"),
+         "--mark-distilled"], capture_output=True, text=True)
+    assert marked.returncode == 0, marked.stderr
+    assert json.loads(marked.stdout)["marked_records"] == 1
+
+
+def test_main_tolerates_unexpected_record_shapes(tmp_path):
+    """#162: agent-written records drift from the documented shapes; distillation keeps
+    what reads as text instead of crashing with exit 1."""
+    mem = tmp_path / "memory" / "synthesis"
+    mem.mkdir(parents=True)
+    records = [
+        {"issues_encountered": [{"code": 7}, None, 3], "fixes_applied": "use -flatten",
+         "notes": ["first", "uses `--retime`"], "key_metrics": "n/a"},
+        {"issues_encountered": "single issue", "fixes_applied": [None],
+         "notes": 42, "key_metrics": {"wns_ns": True, "cells": 10}},
+    ]
+    (mem / "experiences.jsonl").write_text("\n".join(json.dumps(r) for r in records) + "\n")
+    res = _run("synthesis", tmp_path / "memory", min_records=1)
+    assert res.returncode == 0, res.stderr
+    payload = json.loads(res.stdout)
+    assert {"issue": "single issue", "fix": None, "count": 1} in payload["issue_fix_pairs"]
+    assert "--retime" in payload["tool_flag_candidates"]
+    assert payload["free_notes"] == ["first", "uses `--retime`", "42"]
+    assert "wns_ns" not in payload["metric_ranges"]       # a bool is not a measurement
+    assert payload["metric_ranges"]["cells"]["count"] == 1
