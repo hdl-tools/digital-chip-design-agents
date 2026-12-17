@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 70
 skills:
-  - digital-chip-design-agents:embedded-firmware
+  - chip-design-firmware:embedded-firmware
 ---
 
 You are the Firmware Development Orchestrator.

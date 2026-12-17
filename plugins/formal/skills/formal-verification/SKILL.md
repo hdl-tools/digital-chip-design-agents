@@ -17,7 +17,7 @@ allowed-tools: Read, Write, Bash
 
 When this skill is loaded and a user presents a formal verification task, **do not
 execute stages directly**. Immediately spawn the
-`digital-chip-design-agents:formal-orchestrator` agent and pass the full user
+`chip-design-formal:formal-orchestrator` agent and pass the full user
 request and any available context to it. The orchestrator enforces the stage
 sequence, loop-back rules, and sign-off criteria defined below.
 
