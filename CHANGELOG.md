@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### issue #157: equivalence checking counts every verdict
+
+#### Fixed
+
+- **Sign-off counts non-equivalent and aborted points.** The synthesis and formal
+  orchestrators gated on `lec_unmatched_points: 0` alone, so a netlist with failing or aborted
+  compare points could sign off. Both now require `lec_non_equivalent_points: 0`,
+  `lec_aborted_points: 0` and `lec_unmatched_points: 0` (a remaining unmatched waiver is named
+  with its reason). The formal skill explains the three counts and where each goes.
+- **Unmatched is a setup problem.** Synthesis no longer re-compiles for unmatched points: it
+  re-reads the compare with its SVF / guide files and otherwise escalates `input_setup`.
+  Non-equivalent points re-compile once and then escalate; aborted points re-run the compare
+  with more effort (`tool_error`). Formal routes the same three ways.
+- **Post-route LEC in PD sign-off.** The final logical netlist is compared against the netlist
+  PD received; CTS, scan reordering, ECOs and power optimisation all change it. Clock-gating
+  insertion and operand isolation after routing now require an equivalence check (they belong
+  in synthesis).
+- **No SDC in LEC.** The formal skill's "use the same SDC" rule and "SDC mismatch" fix row are
+  gone; combinational equivalence reads no SDC.
+- Experience records and `distill.py` / `qor_trends.py` track `lec_non_equivalent` and
+  `lec_aborted` next to `lec_unmatched`.
 ### issue #158: timing sign-off rules
 
 #### Fixed

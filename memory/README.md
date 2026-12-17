@@ -122,7 +122,7 @@ sign-off stage passes all criteria; escalated, abandoned, and partial runs stay 
 | rtl-design   | `lint_errors`, `cdc_violations`, `synth_check_pass`                  |
 | soc          | `ip_blocks_integrated`, `simulation_pass`, `memory_map_conflicts`    |
 | sta          | `setup_wns_ns`, `hold_wns_ns`, `tns_ns`, `failing_paths`, `power_mw`, `runtime_s`, `peak_rss_gb` |
-| synthesis    | `wns_ns`, `tns_ns`, `cells`, `area_um2`, `lec_unmatched`, `power_mw`, `runtime_s`, `peak_rss_gb` |
+| synthesis    | `wns_ns`, `tns_ns`, `cells`, `area_um2`, `lec_unmatched`, `lec_non_equivalent`, `lec_aborted`, `power_mw`, `runtime_s`, `peak_rss_gb` |
 | verification | `functional_coverage_pct`, `regression_failures`, `assertions_triggered` |
 
 ## Directory Layout

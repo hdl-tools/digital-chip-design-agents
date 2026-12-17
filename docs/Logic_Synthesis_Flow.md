@@ -169,7 +169,7 @@ Verify the gate-level netlist is correct and ready for PD handoff.
 - Any UNMATCHED point: must be resolved before PD
 
 ## QoR Metrics
-- LEC: 100% equivalent (no unmatched points)
+- LEC: 0 non-equivalent, 0 aborted, 0 unmatched points
 - No black boxes
 - No combinational loops
 - Scan chain integrity: verified

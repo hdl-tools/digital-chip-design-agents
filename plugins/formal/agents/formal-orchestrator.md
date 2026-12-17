@@ -69,11 +69,15 @@ yourself; tell the user which one would help.
 - fpv_run: CEX found (RTL bug)           → write fix_request (failure_class=formal_cex, includes CEX trace path) → ESCALATE awaiting pipeline-orchestrator `functional`
 - fpv_run: vacuous proof                 → environment_setup                (max 3×) `tool_error`
 - fpv_run: inconclusive                  → fpv_run (increase bound)         (max 3×) `tool_error`
-- lec_run: unmatched points              → escalate: "functional: Netlist does not match RTL/golden model at the reported points; lec_run compares two already-produced artifacts and regenerates neither. Re-run synthesis to produce a corrected netlist (or confirm the RTL/golden model is current), then re-run lec_run."
+- lec_run: non-equivalent points        → escalate: "functional: the revised netlist does not implement the golden at <points>; lec_run compares two already-produced artifacts and regenerates neither. Re-run synthesis (or PD, for a post-route compare) to produce a corrected netlist, or confirm the RTL/golden model is current, then re-run lec_run."
+- lec_run: aborted / inconclusive points → lec_run (more effort, partitioned or hierarchical compare) (max 2×) `tool_error`
+- lec_run: unmatched points after root cause → escalate `input_setup`: "<n> compare points unmatched; the compare lacks a mapping input — supply the synthesis SVF / guide files, name-mapping rules or the black-box list. Re-synthesising does not fix a mapping problem."
 
 ## Sign-off Criteria
 - unproven_p0_properties: 0
-- lec_unmatched_points: 0
+- lec_non_equivalent_points: 0
+- lec_aborted_points: 0
+- lec_unmatched_points: 0 (after root cause; a remaining waiver is named with its reason)
 - vacuous_proofs: 0
 
 ## Stage Agent Output Format
