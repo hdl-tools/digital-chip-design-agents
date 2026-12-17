@@ -11,7 +11,7 @@
 #   bash install.sh --ide opencode          # OpenCode (opencode.json in cwd)
 #   bash install.sh --ide opencode --global # OpenCode global (~/.config/opencode/)
 #   bash install.sh --ide codex             # OpenAI Codex CLI (AGENTS.md in cwd)
-#   bash install.sh --ide codex --global    # OpenAI Codex CLI global (~/.codex/instructions.md)
+#   bash install.sh --ide codex --global    # OpenAI Codex CLI global (~/.codex/AGENTS.md)
 #   bash install.sh --ide all               # Claude Code + all four other IDEs (copilot, gemini, opencode, codex)
 #
 # With no --ide flag the script detects which of the five supported agents
@@ -95,7 +95,7 @@ is_installed() {
 destination_for() {
   case "$1" in
     claude)   echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude} (global plugin cache)" ;;
-    codex)    [[ "$GLOBAL" == "true" ]] && echo "$HOME/.codex/instructions.md" || echo "$PWD/AGENTS.md" ;;
+    codex)    [[ "$GLOBAL" == "true" ]] && echo "${CODEX_HOME:-$HOME/.codex}/AGENTS.md" || echo "$PWD/AGENTS.md" ;;
     opencode) [[ "$GLOBAL" == "true" ]] && echo "$HOME/.config/opencode/config.json" || echo "$PWD/opencode.json" ;;
     gemini)   [[ "$GLOBAL" == "true" ]] && echo "$HOME/GEMINI.md" || echo "$PWD/GEMINI.md" ;;
     copilot)  echo "$PWD/.github" ;;
@@ -316,9 +316,21 @@ shutil.copy(
 
 # Generate per-domain instruction files from SKILL.md
 skill_files = sorted(glob.glob(os.path.join(repo_dir, 'plugins', '*', 'skills', '*', 'SKILL.md')))
+
+def plugin_of(path):
+    parts = os.path.normpath(path).split(os.sep)
+    return parts[parts.index('plugins') + 1], parts[parts.index('skills') + 1]
+
+skills_per_plugin = {}
+for p in skill_files:
+    d, _ = plugin_of(p)
+    skills_per_plugin[d] = skills_per_plugin.get(d, 0) + 1
+
 for skill_path in skill_files:
-    parts = os.path.normpath(skill_path).split(os.sep)
-    domain = parts[parts.index('plugins') + 1]
+    domain, skill = plugin_of(skill_path)
+    # One file per skill: a plugin with several skills (infrastructure) would otherwise
+    # write them all to <domain>.instructions.md and keep only the last.
+    name = domain if skill == domain or skills_per_plugin[domain] == 1 else skill
 
     applyto = applyto_map.get(domain, '**/*')
 
@@ -326,10 +338,10 @@ for skill_path in skill_files:
     content = open(skill_path, encoding='utf-8').read()
     body = re.sub(r'^---\n.*?\n---\n', '', content, count=1, flags=re.DOTALL).strip()
 
-    out_path = os.path.join(gh_dir, f'{domain}.instructions.md')
+    out_path = os.path.join(gh_dir, f'{name}.instructions.md')
     with open(out_path, 'w', encoding='utf-8') as f:
         f.write(f'---\napplyTo: "{applyto}"\n---\n\n{body}\n')
-    print(f'  [OK] .github/instructions/{domain}.instructions.md')
+    print(f'  [OK] .github/instructions/{name}.instructions.md')
 
 print(f'\nCopilot: {len(skill_files)} instruction files installed.')
 print('Commit .github/ to share domain rules with your team.')
@@ -489,7 +501,7 @@ if [[ -n "${SEL[codex]:-}" ]]; then
   echo "Installing OpenAI Codex CLI context file..."
 
   if [[ "$GLOBAL" == "true" ]]; then
-    CODEX_TARGET="${HOME}/.codex/instructions.md"
+    CODEX_TARGET="${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
   else
     CODEX_TARGET="$PWD/AGENTS.md"
   fi
@@ -532,8 +544,25 @@ for skill_path in skill_files:
 # Ensure parent directory exists (needed for global ~/.codex/ path)
 os.makedirs(os.path.dirname(out_path) or '.', exist_ok=True)
 
+# Codex reads one AGENTS.md (global: $CODEX_HOME/AGENTS.md), which may hold the user's
+# own instructions. Write ours between markers and leave everything else in place.
+BEGIN = '<!-- BEGIN digital-chip-design-agents -->'
+END = '<!-- END digital-chip-design-agents -->'
+block = BEGIN + '\n' + '\n'.join(lines) + '\n' + END + '\n'
+existing = open(out_path, encoding='utf-8').read() if os.path.exists(out_path) else ''
+if BEGIN in existing and END in existing:
+    start = existing.index(BEGIN)
+    stop = existing.index(END, start) + len(END)
+    merged = existing[:start] + block.rstrip('\n') + existing[stop:]
+elif existing.lstrip().startswith('# Digital Chip Design Agents'):
+    merged = block      # a whole file written by an earlier installer
+elif existing.strip():
+    merged = existing.rstrip('\n') + '\n\n' + block
+else:
+    merged = block
+
 with open(out_path, 'w', encoding='utf-8') as f:
-    f.write('\n'.join(lines) + '\n')
+    f.write(merged)
 
 print(f'  [OK] {out_path}')
 print(f'  ({len(skill_files)} domains inlined)')
