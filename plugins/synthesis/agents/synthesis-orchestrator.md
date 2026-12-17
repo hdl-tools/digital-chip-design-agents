@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 100
 skills:
-  - digital-chip-design-agents:logic-synthesis
+  - chip-design-synthesis:logic-synthesis
 ---
 
 You are the Logic Synthesis Orchestrator.

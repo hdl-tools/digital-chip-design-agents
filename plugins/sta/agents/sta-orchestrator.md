@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 120
 skills:
-  - digital-chip-design-agents:sta
+  - chip-design-sta:sta
 ---
 
 You are the STA Orchestrator.

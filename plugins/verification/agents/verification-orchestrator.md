@@ -10,7 +10,7 @@ model: sonnet
 effort: high
 maxTurns: 150
 skills:
-  - digital-chip-design-agents:functional-verification
+  - chip-design-verification:functional-verification
 ---
 
 You are the Functional Verification Orchestrator.

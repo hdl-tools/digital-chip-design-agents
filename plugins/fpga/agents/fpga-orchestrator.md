@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 70
 skills:
-  - digital-chip-design-agents:fpga-emulation
+  - chip-design-fpga:fpga-emulation
 ---
 
 You are the FPGA Prototyping Orchestrator.

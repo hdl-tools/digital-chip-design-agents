@@ -8,7 +8,7 @@ model: sonnet
 effort: high
 maxTurns: 80
 skills:
-  - digital-chip-design-agents:formal-verification
+  - chip-design-formal:formal-verification
 ---
 
 You are the Formal Verification Orchestrator.
