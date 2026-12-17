@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Docs: diagrams and a documentation pass after #154–#162
+
+- `README.md` gains an "At a Glance" panel and Mermaid diagrams: the end-to-end pipeline, the
+  loop every orchestrator runs, failure-class routing, the verification↔RTL `fix_request`
+  loop, architecture refinement and replay, and the memory system. Plugin descriptions now
+  name DFT's BIST/JTAG-before-scan order, PD's extraction and IR/EM stages, regression triage
+  and the refinement replay.
+- `docs/PIPELINE.md`: the Physical Design example had lost `extraction` and `ir_em` and
+  restated loop-back caps; it now shows the current sequence, a stage-sequence table for all
+  15 domain orchestrators, a Mermaid pipeline map and a "Cross-Domain Loops" section. A new
+  test, `test_pipeline_doc_stage_table_matches_agents`, holds the table to the agent files.
+- `docs/MASTER_INDEX.md`: DFT listed in its new order; the agent-configuration block no
+  longer names a retired model or fixed token settings (each agent's frontmatter sets them);
+  15 flow documents, not 14; links the cross-domain loops.
+- `docs/PD_Flow_Architecture.md`: 10 stages, not 8; the model is the agent's `sonnet`.
+
 ### issue #160: verification and formal routes, other domains' sign-off, turn budgets
 
 #### Fixed

@@ -56,8 +56,8 @@
                ▼                          ▼                          ▼
     ┌──────────────────┐      ┌───────────────────┐      ┌──────────────────┐
     │ 7. DFT FLOW      │      │ 8. PHYSICAL DESIGN │      │ 9. STA FLOW      │
-    │ Scan, ATPG, BIST │      │ PD Full Flow       │      │ Multi-corner     │
-    │ JTAG             │      │ (see PD doc)       │      │ timing closure   │
+    │ BIST, JTAG, scan │      │ PD Full Flow       │      │ Multi-corner     │
+    │ ATPG             │      │ (see PD doc)       │      │ timing closure   │
     └──────────────────┘      └─────────┬──────────┘      └──────────────────┘
                                         │ GDS II
                      ┌──────────────────▼──────────────────────────────────┐
@@ -86,7 +86,7 @@
 | 4 | `Functional_Verification_Flow.md` | UVM TB, coverage, regression | RTL + spec | Verified RTL + sign-off |
 | 5 | `Formal_Verification_Flow.md` | FPV, LEC, CDC formal | RTL + properties | Proven properties + LEC |
 | 6 | `Logic_Synthesis_Flow.md` | Synthesis, constraints, LEC | RTL + SDC | Gate netlist |
-| 7 | `DFT_Flow.md` | Scan, ATPG, BIST, JTAG | Gate netlist | Test-ready netlist + patterns |
+| 7 | `DFT_Flow.md` | BIST, JTAG, scan, ATPG | Gate netlist | Test-ready netlist + patterns |
 | 8 | `PD_Flow_Architecture.md` | Full physical design flow | Netlist + SDC | GDS II |
 | 9 | `STA_Flow.md` | Multi-corner timing analysis, ECO | Routed DEF + SPEF | Timing closure report |
 | 10 | `SoC_IP_Integration_Flow.md` | IP procurement, SoC assembly | IP list + arch | Integrated SoC RTL |
@@ -99,6 +99,10 @@ The orchestrator agent files, `plugins/<domain>/agents/*-orchestrator.md`, are a
 for each flow's stage sequence, loop-back rules, stage gating and escalation. The flow documents
 above cover architecture, shared state and skill content. They link to the agent for the rules
 and do not restate them; `tests/test_agent_contract.py` fails if one does.
+
+Two loops cross domain boundaries: the verification↔RTL `fix_request` loop and the
+architecture refinement replay. Both are run by the pipeline orchestrator; see
+[`PIPELINE.md`](PIPELINE.md#cross-domain-loops).
 
 ---
 
@@ -194,7 +198,8 @@ Each orchestrator produces a standardized handoff package consumed by the next.
 
 ## Recommended Implementation Order
 
-When building this system in a new session, implement in this order:
+This is the order the system was first built in, kept for reference. Every phase below is
+implemented.
 
 ### Phase 1 — Core Design Skills (Week 1)
 1. Architecture Evaluation skills + stage agents
@@ -227,13 +232,11 @@ When building this system in a new session, implement in this order:
 
 ## Global Agent Configuration
 
-All agents in this system share these configurations:
+Each orchestrator sets its own `model`, `effort` and `maxTurns` in its agent file's frontmatter.
+All agents share this stage-output contract:
 
 ```json
 {
-  "model": "claude-sonnet-4-20250514",
-  "max_tokens": 4096,
-  "temperature": 0.2,
   "system_prompt_prefix": "You are a specialized AI agent in a chip design pipeline. You receive a structured state object and skill document. Always return a structured JSON result. Be precise and technically rigorous.",
   "output_format": {
     "stage": "string",
@@ -349,6 +352,6 @@ All agents in this system share these configurations:
 └── sv-fpga-sw-validation/SKILL.md
 ```
 
-**Total: 16 Orchestrators | 14 Flow Documents | 17 Skill Files**
+**Total: 16 Orchestrators | 15 Flow Documents | 17 Skill Files**
 
 The tree above is the legacy per-stage skill layout and is kept for reference. Skills now live one per domain under `plugins/<domain>/skills/`.

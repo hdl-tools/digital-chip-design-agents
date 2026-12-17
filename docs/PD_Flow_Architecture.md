@@ -611,10 +611,10 @@ When starting a new session to implement this, follow these steps in order:
 Create each skill file at its specified path. Populate with the content defined in Section 4. These are read-only reference documents.
 
 ### Step 2 — Implement Stage Agents
-For each of the 8 stages, create a stage agent using the interface defined in Section 5. Each agent:
+For each of the 10 stages, create a stage agent using the interface defined in Section 5. Each agent:
 - Accepts `(state_object, skill_content)` as input
 - Returns a structured JSON result
-- Uses the Claude API (`claude-sonnet-4-20250514`) for analysis
+- Runs on the model set in the orchestrator's frontmatter (`model: sonnet`)
 - Has the stage-specific system prompt injected at call time
 
 ### Step 3 — Implement the Orchestrator
@@ -641,7 +641,7 @@ Before running a full flow, test each stage agent independently with a known-goo
 | Loop-back enforcement | Orchestrator only | Stage agents don't make flow decisions; cleaner separation |
 | Skill format | Markdown per stage | Human-readable; easy to update domain rules without code changes |
 | Max loop limits | Hardcoded per transition | Prevents infinite loops; forces escalation with context |
-| Model | claude-sonnet-4-20250514 | Balance of reasoning quality and speed for EDA analysis tasks |
+| Model | `sonnet` (agent frontmatter) | Balance of reasoning quality and speed for EDA analysis tasks |
 
 ---
 
