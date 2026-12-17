@@ -16,7 +16,7 @@ allowed-tools: Read, Write, Bash
 ## Invocation
 
 - **If invoked by a user** presenting an FPGA prototyping task: immediately spawn
-  the `digital-chip-design-agents:fpga-orchestrator` agent and pass the full user
+  the `chip-design-fpga:fpga-orchestrator` agent and pass the full user
   request and any available context. Do not execute stages directly.
 - **If invoked by the `fpga-orchestrator` mid-flow**: do not spawn a new agent.
   Treat this file as read-only — return the requested stage rules, sign-off

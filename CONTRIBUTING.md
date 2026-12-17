@@ -60,7 +60,7 @@ model: sonnet
 effort: high
 maxTurns: 50
 skills:
-  - digital-chip-design-agents:<new-domain>
+  - chip-design-<new-domain>:<new-domain>
 ---
 
 ## Stage Sequence
@@ -75,6 +75,13 @@ stage_1 → stage_2 → stage_3
 ## Behaviour Rules
 1. ...
 ```
+
+Reference a plugin's skills and agents by **plugin** name, never the marketplace name:
+Claude Code namespaces every component under the `name` in the plugin's `plugin.json`
+(`chip-design-<new-domain>:<new-domain>` for the skill,
+`chip-design-<new-domain>:<new-domain>-orchestrator` for the agent). A `skills:` entry that does
+not resolve is skipped with only a debug-log warning, so a wrong prefix fails silently.
+`tests/test_agent_contract.py::test_namespaced_references_resolve` checks every reference.
 
 4. Add the shared sections. Every orchestrator carries a set of guards word for word — run
    `--list` below to see which block goes where. They are not written by hand:
