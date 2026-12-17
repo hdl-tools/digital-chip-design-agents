@@ -81,10 +81,13 @@ yourself; tell the user which one would help.
 <!-- END SHARED:wrapper-location -->
 
 ## Loop-Back Rules
-- placement FAIL (WNS < −0.5 ns)              → floorplan             (max 2×) `timing`
+- placement FAIL (pre-CTS WNS below −10 % of the clock period, i.e. < −0.1 × 1000 / `constraints.clock.clk_mhz` ns) → floorplan (max 2×) `timing`
+- placement FAIL (routing congestion overflow > 1 %, or a density hotspot > 90 % that blocks routing) → floorplan (max 2×) `power_area` (adjust placement blockages, macro channels or utilisation)
+- cts FAIL (hold slack < 0 before routing, or skew / insertion delay above limit) → cts (max 2×) `timing`; a hold failure that survives both rebuilds goes to timing_optimization (max 1×) as hold-buffer insertion
 - routing FAIL (DRC violations > 0)            → routing               (max 3×) `drc_lvs`
 - routing FAIL (WNS < 0)                       → timing_optimization   (max 3×) `timing`
 - timing_optimization FAIL (ECO > 2% cells)   → routing               (max 1×) `power_area`
+- timing_optimization: ECO list handed over by the STA orchestrator → implement it (reserved ECO sites, re-route the ECO nets) → extraction (re-extract; every ECO invalidates the SPEF) → hand the post-ECO netlist and SPEF back for STA's `multi_corner_analysis`
 - signoff FAIL (timing)                        → timing_optimization   (max 2×) `timing`
 - signoff FAIL (DRC/LVS)                       → routing               (max 2×) `drc_lvs`
 - signoff FAIL (post-route LEC non-equivalent)  → the stage that last changed the logic (timing_optimization ECO, power_optimization) (max 1×) `functional`; still non-equivalent → escalate naming the points
@@ -100,8 +103,10 @@ yourself; tell the user which one would help.
 
 ## Sign-off Criteria (all required)
 - setup_wns_ns: >= design_state.constraints.timing.wns_ns_target (default: 0)
-- hold_wns_ps: >= design_state.constraints.timing.hold_ps_target * 1000 (default: 0 ps → 0 ns)
-- setup_tns_ps: <= design_state.constraints.timing.tns_ns_target * 1000 (default: 0 ns → 0 ps)
+- setup_tns_ns: >= design_state.constraints.timing.tns_ns_target (default: 0; TNS is a sum of negative slacks, ≤ 0)
+- hold_wns_ns: >= design_state.constraints.timing.hold_wns_ns_target (default: 0)
+- hold_tns_ns: >= design_state.constraints.timing.hold_tns_ns_target (default: 0)
+- electrical and other timing checks, as the sta skill's `sta_signoff` checklist lists them: 0 max transition / capacitance / fanout, crosstalk (SI delta delay; 0 noise violations), min pulse width, clock-gating and recovery/removal violations; test-mode timing met for designs with DFT. A check the engine cannot run is recorded `not checked`, never clean
 - post_route_lec: 0 non-equivalent, 0 aborted, 0 unmatched points — the final logical netlist against the netlist PD received (post-DFT), run in scan-aware mode or with scan reordering recognised; CTS, scan reordering, timing ECOs and any logic-changing power optimisation all change the netlist
 - drc_violations: 0
 - lvs_errors: 0

@@ -35,7 +35,7 @@ highest-value MCP use case in the entire flow.
 1. **`opensta-session` MCP** (Tier 2, preferred) — call `load_design` once, then
    `report_timing` / `report_slack_histogram` / `check_timing` per ECO iteration without
    reloading liberty or parasitics; critical for the `eco_guidance → multi_corner_analysis`
-   loop which can iterate up to 10 times
+   loop which can iterate up to 10 times (reload the parasitics PD re-extracted after each ECO)
 2. **`openroad-session` MCP** (Tier 2) — when using the OpenROAD STA subsystem on a
    loaded PD database
 3. **`opensta` batch MCP** (Tier 1) — for one-shot report generation (no active ECO loop)
@@ -70,17 +70,25 @@ yourself; tell the user which one would help.
 
 ## Loop-Back Rules
 - path_analysis: violations found             → exception_review       (unlimited) `timing`
-- exception_review: invalid exceptions       → path_analysis          (max 3×) `timing`
+- exception_review: invalid exceptions       → constraint_validation  (max 3×) `timing` (the revised SDC is re-validated and every corner re-timed before path_analysis)
 - exception_review: all signed off           → eco_guidance
-- eco_guidance: ECO applied                  → multi_corner_analysis  (max 10× total)
+- eco_guidance: ECO list ready               → hand to PD, then multi_corner_analysis on PD's post-ECO netlist and re-extracted SPEF (max 10× total) `timing` — STA never applies an ECO itself; with no PD hand-back, escalate under Stage Gating item 4 naming the ECO list
+- eco_guidance: fix needs more logic depth than an ECO can remove (retime, pipeline stage) → escalate upstream `timing` (Stage Gating item 4; Architecture Refinement Request when the depth is the architecture's)
 - eco_guidance: ECO cell count > 2%          → escalate to PD team `power_area`
 - multi_corner_analysis FAIL (parasitics unannotated: > 1 % of signal nets or any clock net) → escalate `input_setup` (the engine read the wrong or a partial SPEF; re-running reproduces it, and the reported slack is not a result)
 
 ## Sign-off Criteria
 - setup_wns_ns: >= design_state.constraints.timing.wns_ns_target at all corners (default: 0)
-- setup_tns_ps: <= design_state.constraints.timing.tns_ns_target * 1000 at all corners (default: 0 ns → 0 ps)
-- hold_wns_ps: >= design_state.constraints.timing.wns_ns_target * 1000 at all corners (default: 0 ns → 0 ps)
-- hold_tns_ps: <= design_state.constraints.timing.tns_ns_target * 1000 at all corners (default: 0 ns → 0 ps)
+- setup_tns_ns: >= design_state.constraints.timing.tns_ns_target at all corners (default: 0; TNS is a sum of negative slacks, ≤ 0)
+- hold_wns_ns: >= design_state.constraints.timing.hold_wns_ns_target at all corners (default: 0)
+- hold_tns_ns: >= design_state.constraints.timing.hold_tns_ns_target at all corners (default: 0)
+- max_transition / max_capacitance / max_fanout violations: 0 (library limits and constraints.timing.transition_ps_max / fanout_max)
+- crosstalk: setup/hold above computed with SI delta delay; noise (glitch) violations: 0
+- min_pulse_width / min_period violations: 0
+- clock_gating setup/hold violations: 0
+- recovery / removal slack: >= 0 at all corners
+- test-mode timing (scan shift and capture scenarios): setup and hold met, for designs with DFT
+- A check the engine cannot run (OpenSTA: no crosstalk or noise analysis) is recorded `not checked` with the reason — never as clean; a violation is fixed or waived with a user-approved justification
 
 ## Stage Agent Output Format
 Each stage must return:

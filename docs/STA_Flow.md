@@ -75,8 +75,9 @@ and correctly model the design intent before timing analysis.
 1. All clocks defined with correct period and waveform
 2. All generated clocks: correct source and division/multiplication
 3. No unconstrained paths: verify with report_timing -unconstrained
-4. Clock domain crossings: correct false_path or max_delay applied
-5. Multicycle paths: both setup (-setup N) and hold (-hold 1) specified
+4. Clock domain crossings: set_clock_groups -asynchronous for unrelated clocks; set_max_delay
+   -datapath_only or bus skew on multi-bit crossings; never set_false_path on crossing data
+5. Multicycle paths: -setup N paired with -hold N-1 (-hold 1 only for N = 2)
 6. Input/output delays: match system-level timing budget
 7. Timing exceptions: not overly broad (masking real violations)
 8. Operating conditions: consistent with corner being analyzed
@@ -135,8 +136,9 @@ for setup and hold closure.
 |-----------|------------------|
 | Setup WNS | ≥ 0 all corners  |
 | Setup TNS | = 0 all corners  |
-| Hold WNS  | ≥ 0 all corners  |
-| Hold TNS  | = 0 all corners  |
+| Hold WNS  | ≥ hold_wns_ns_target (0) all corners |
+| Hold TNS  | ≥ hold_tns_ns_target (0) all corners |
+| Electrical, SI, min pulse width, clock gating, recovery/removal, test mode | 0 violations (see the sta skill's sign-off checklist) |
 
 ## Output Required
 - Timing report per corner (setup and hold)
@@ -158,7 +160,7 @@ Analyze timing violations and recommend specific ECO actions
 ## ECO Decision Tree
 ```
 Setup violation on path:
-  → Logic depth > target?     YES → Retime / pipeline stage
+  → Logic depth > target?     YES → Not an ECO: hand back to RTL/synthesis
   → Long wire?                YES → Buffer / reroute
   → Weak driver?              YES → Upsize driver
   → High-Vt cell on crit path?YES → Swap to SVT/LVT
@@ -174,7 +176,8 @@ Hold violation on path:
 1. Minimum ECO footprint: change fewest cells to fix most violations
 2. Prefer resizing over adding new cells (less routing impact)
 3. ECO cells: place in pre-reserved ECO sites (spare cells or free sites)
-4. Re-run STA after every ECO batch (don't accumulate blind)
+4. Re-run STA after every ECO batch (don't accumulate blind) — on the netlist and
+   re-extracted SPEF PD produces after implementing the ECO, never on pre-ECO parasitics
 5. LEC after every ECO: verify equivalence preserved
 6. Don't introduce new hold violations while fixing setup (and vice versa)
 

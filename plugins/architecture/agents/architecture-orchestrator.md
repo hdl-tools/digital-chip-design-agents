@@ -473,7 +473,8 @@ Domain fields to merge:
       { "name": "ss_setup", "process": "SS", "voltage_v": null, "temp_c": null, "checks": ["setup"] },
       { "name": "ff_hold",  "process": "FF", "voltage_v": null, "temp_c": null, "checks": ["hold"] }
     ],
-    "timing":   { "wns_ns_target": 0, "tns_ns_target": 0, "fanout_max": 32,
+    "timing":   { "wns_ns_target": 0, "tns_ns_target": 0, "hold_wns_ns_target": 0,
+                  "hold_tns_ns_target": 0, "fanout_max": 32,
                   "skew_ps_max": 100, "transition_ps_max": 200, "insertion_delay_ps_max": 500 },
     "area":     { "area_um2": null, "utilization_pct_target": 75, "utilization_pct_max": 85 },
     "power":    { "power_mw": null, "leakage_pct_max": 15, "ir_drop_pct_max": 5,
