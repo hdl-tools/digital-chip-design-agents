@@ -334,9 +334,24 @@ order: (1) an explicit `--memory-root`, (2) the `$CHIP_DESIGN_MEMORY_ROOT` envir
 variable, (3) the central default
 `${XDG_DATA_HOME:-$HOME/.local/share}/chip-design-agents/digital/memory`, (4) the in-repo
 `memory/` seed as a last resort. Use the resolved absolute path as `<MEM>` for every memory
-read/write below — never the literal `memory/` directory. To print it, run the resolver:
-`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`. See the memory-keeper
-skill's "Memory Root Resolution" section.
+read/write below — never the literal `memory/` directory. Get it from the resolver in the
+`chip-design-infrastructure` plugin. The relative path exists only in a checkout of this
+repository, so fall back to the installed plugin cache:
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver warns there when the
+project holds a `memory/` tree from an earlier release that is not the root in use. Repeat
+that warning in your report and in the experience record's `notes`; do not switch roots on
+your own. If no resolver is found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it
+is set; otherwise STOP and report that the memory root could not be resolved, naming the
+paths tried and the fix (install `chip-design-infrastructure`, or set
+`CHIP_DESIGN_MEMORY_ROOT`). Never guess a path or fall back to a literal `memory/`
+directory. See the memory-keeper skill's "Memory Root Resolution" section.
 
 
 ### Read (session start)

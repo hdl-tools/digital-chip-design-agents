@@ -7,6 +7,9 @@ so a defect in the template becomes a defect in every run's output.
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import re
 from pathlib import Path
 
@@ -1875,3 +1878,89 @@ def test_knowledge_seeds_carry_the_measured_commercial_corrections():
     assert "SVF" in formal and "anchor" in formal
     infra = _read(REPO_ROOT / "memory" / "infrastructure" / "knowledge.md")
     assert "flock" in infra
+
+
+# ── issue #136: the resolver path must work in a consumer project ────────────
+
+ORCHESTRATORS = [p for p in AGENT_FILES if p.name.endswith("-orchestrator.md")]
+MEMORY_ROOT_PARA = re.compile(r"\*\*Memory root \(`<MEM>`\)\.\*\*.*?section\.\n", re.DOTALL)
+
+
+def _memory_root_paragraph(path: Path) -> str:
+    match = MEMORY_ROOT_PARA.search(_read(path))
+    assert match, f"{_rel(path)} has no Memory root paragraph"
+    return match.group(0)
+
+
+def test_memory_root_paragraph_is_identical_in_every_orchestrator():
+    """The paragraph is not a synced shared block, so pin the copies together here."""
+    assert len(ORCHESTRATORS) == 16
+    paragraphs = {_rel(p): _memory_root_paragraph(p) for p in ORCHESTRATORS}
+    assert len(set(paragraphs.values())) == 1, sorted(paragraphs)
+
+
+def test_memory_root_paragraph_finds_the_installed_resolver_and_never_guesses():
+    """#136: `python3 plugins/infrastructure/...` does not exist in a consumer project; agents
+    got an empty path and guessed the XDG default, orphaning the project's memory."""
+    flat = _flat(_memory_root_paragraph(ORCHESTRATORS[0]))
+    for clause in (
+        "plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py",
+        "Do not discard stderr",
+        "STOP and report that the memory root could not be resolved",
+        "Never guess a path",
+        "Repeat that warning in your report",
+    ):
+        assert clause in flat, clause
+    assert "2>/dev/null | tail -1" not in flat
+
+
+def _resolver_snippet() -> str:
+    para = _memory_root_paragraph(ORCHESTRATORS[0])
+    return re.search(r"```bash\n(.*?)```", para, re.DOTALL).group(1)
+
+
+def _install_fake_cache(config: Path, version: str) -> Path:
+    dest = (config / "plugins/cache/digital-chip-design-agents/chip-design-infrastructure"
+            / version / "skills/memory-keeper")
+    dest.mkdir(parents=True)
+    src = REPO_ROOT / "plugins/infrastructure/skills/memory-keeper/memory_root.py"
+    text = src.read_text(encoding="utf-8")
+    # Tag each copy so the test can tell which version ran.
+    (dest / "memory_root.py").write_text(
+        text.replace('FLAVOR = "digital"', f'FLAVOR = "digital-{version}"'), encoding="utf-8")
+    return dest
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or shutil.which("sort") is None,
+                    reason="needs bash and sort")
+def test_memory_root_snippet_resolves_from_the_plugin_cache(tmp_path):
+    config, project = tmp_path / "claude", tmp_path / "project"
+    project.mkdir()
+    for version in ("1.4.0", "1.10.0", "1.9.2"):
+        _install_fake_cache(config, version)
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config),
+           "XDG_DATA_HOME": str(tmp_path / "xdg")}
+    env.pop("CHIP_DESIGN_MEMORY_ROOT", None)
+    proc = subprocess.run(["bash", "-c", _resolver_snippet()], cwd=project, env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    # The highest version wins (version sort, not lexical: 1.10.0 > 1.9.2).
+    assert proc.stdout.strip() == str(tmp_path / "xdg/chip-design-agents/digital-1.10.0/memory")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_memory_root_snippet_fails_without_a_resolver(tmp_path):
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(tmp_path / "empty"),
+           "XDG_DATA_HOME": str(tmp_path / "xdg")}
+    proc = subprocess.run(["bash", "-c", _resolver_snippet()], cwd=tmp_path, env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode != 0
+    assert proc.stdout == ""
+
+
+def test_skills_do_not_name_the_repo_relative_resolver_as_the_way_to_resolve():
+    for path in SKILL_FILES:
+        if path.parent.name == "memory-keeper":
+            continue
+        assert "python3 plugins/infrastructure/skills/memory-keeper/memory_root.py" \
+            not in _read(path), _rel(path)

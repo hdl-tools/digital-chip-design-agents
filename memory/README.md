@@ -31,9 +31,36 @@ python3 plugins/infrastructure/skills/memory-keeper/memory_root.py
 python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --init
 ```
 
+In an installed copy the resolver lives in the plugin cache, at
+`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/cache/<marketplace>/chip-design-infrastructure/<version>/skills/memory-keeper/memory_root.py`.
+Orchestrators look there when the repo-relative path above does not exist, and stop rather than
+guess a path when they find neither (unless `$CHIP_DESIGN_MEMORY_ROOT` is set).
+
 **Per-project scoping (opt-out of the central store):** `export CHIP_DESIGN_MEMORY_ROOT="$PWD/memory"`
 or pass `--memory-root ./memory` to the scripts. Throughout this document, `<MEM>` denotes the
 resolved root; orchestrators use the resolved absolute path, not the literal `memory/` directory.
+
+### Upgrading from a per-project `memory/` (releases before 1.9)
+
+Releases before 1.9 wrote memory to a literal `memory/` directory in the project. When neither
+`--memory-root` nor `$CHIP_DESIGN_MEMORY_ROOT` is given and the working directory (or the git top
+level) holds such a tree with runtime data (`<domain>/experiences.jsonl` or `run_state.md`), the
+resolver still returns the central root but prints a warning on stderr naming both paths.
+Orchestrators repeat that warning in their report. Pick one root and merge the other into it;
+`--merge-from` appends records whose `run_id` is missing, copies `run_state.md`/`knowledge.md`
+only where the destination has none, and never overwrites or deletes anything:
+
+```bash
+# Keep the project's memory (recommended when it holds curated knowledge.md files):
+export CHIP_DESIGN_MEMORY_ROOT="$PWD/memory"
+python3 plugins/infrastructure/skills/memory-keeper/memory_root.py \
+    --merge-from "${XDG_DATA_HOME:-$HOME/.local/share}/chip-design-agents/digital/memory"
+# ...or move the project's records into the central root instead:
+python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --merge-from "$PWD/memory"
+```
+
+A `knowledge.md` that differs on both sides is reported as `kept`; fold the other copy in by hand
+or let memory-keeper re-distil it from the merged records.
 
 ## Two-Tier Design
 

@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+### issue #136: the memory root resolves in a consumer project, and per-project memory is never orphaned silently
+
+#### Fixed
+
+- **The resolver is found in an installed copy.** All 16 orchestrators ran
+  `python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`, a path that exists only in a
+  checkout of this repository. In a consumer project the call failed, the output was discarded,
+  and agents guessed a path. The `## Memory` paragraph now carries a snippet that falls back to the
+  newest `chip-design-infrastructure` copy in the Claude Code plugin cache
+  (`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/cache/*/chip-design-infrastructure/*/`). It keeps
+  stderr, and says to STOP and report, naming the fix, when no resolver is found and
+  `$CHIP_DESIGN_MEMORY_ROOT` is unset, rather than guess. Domain skills and the pipeline skill
+  point to that paragraph instead of the repo-relative command.
+- **A per-project `memory/` from releases before 1.9 is no longer ignored silently.** When no
+  explicit root or `$CHIP_DESIGN_MEMORY_ROOT` is given and the working directory or git top level
+  holds a `memory/<domain>/experiences.jsonl` or `run_state.md` that is not the root in use,
+  `memory_root.py` prints a warning on stderr naming both paths and both fixes. The resolved root
+  is unchanged. Orchestrators repeat the warning in their report and experience record. A
+  `memory/` without orchestrator domains or runtime data (an SRAM macro directory, say) is not
+  mistaken for agent memory.
+
+#### Added
+
+- **`memory_root.py --merge-from PATH`** merges another memory root into the resolved one:
+  experience records whose `run_id` is missing are appended (the destination wins on a clash,
+  malformed source lines are skipped and counted), `run_state.md` and `knowledge.md` are copied
+  only where absent, and nothing is overwritten or deleted. A malformed destination file stops
+  the merge. `memory/README.md` gains "Upgrading from a per-project `memory/`".
+- Tests: `tests/test_memory_root.py` (detection, warning, merge), and contract tests that pin the
+  16 orchestrators' memory-root paragraph together and run its snippet against a fake plugin cache.
+
+#### Not changed
+
+- Resolution order. The central root still wins over a project `memory/` unless
+  `$CHIP_DESIGN_MEMORY_ROOT` says otherwise; preferring the project tree automatically would
+  move other users' memory without notice.
+- Issue #136's defects 3 and 4 (record on every invocation, superseding records) were fixed by
+  #138. The minor point, that nothing prompts memory-keeper after 10 sessions, is not addressed here.
+
 ### Commercial RTL→GDS: measured Tool Notes from a Sky130 three-flow comparison
 
 The outlines from the scaffolding entry below are replaced by commands and failure modes measured

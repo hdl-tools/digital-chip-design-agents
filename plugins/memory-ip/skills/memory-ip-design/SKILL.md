@@ -31,8 +31,9 @@ question rather than requesting a full flow execution.
 
 `<MEM>` below is the resolved memory root, never the literal `memory/` directory: an
 explicit `--memory-root`, else `$CHIP_DESIGN_MEMORY_ROOT`, else the central default, else
-the in-repo seed (`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`
-prints it; the orchestrator's `## Memory` section is authoritative).
+the in-repo seed. The orchestrator's `## Memory` section is authoritative: it says how to
+find the resolver (`memory_root.py` in the `chip-design-infrastructure` plugin), and to stop
+rather than guess a path when it cannot be found.
 
 Before executing or advising on **any** stage, read the following files if they exist:
 

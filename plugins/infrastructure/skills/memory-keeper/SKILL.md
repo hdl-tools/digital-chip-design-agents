@@ -50,8 +50,19 @@ python3 plugins/infrastructure/skills/memory-keeper/memory_root.py        # prin
 python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --init  # seed + migrate + report
 ```
 
+In an installed copy the script is under the plugin cache
+(`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/cache/<marketplace>/chip-design-infrastructure/<version>/skills/memory-keeper/memory_root.py`);
+the orchestrators' `## Memory` section shows how to locate it.
+
 Per-project scoping (opt-out of the central store): `export CHIP_DESIGN_MEMORY_ROOT="$PWD/memory"`
 (or pass `--memory-root ./memory` to the scripts).
+
+**Project memory from an earlier release.** If the project holds a `memory/` tree with runtime
+data that is not the active root, the resolver prints a warning on stderr naming both paths.
+Relay it to the user, then merge one root into the other with
+`memory_root.py --merge-from <other-root>` (appends missing records by `run_id`, copies
+`run_state.md`/`knowledge.md` only where absent, never overwrites). See `memory/README.md`,
+"Upgrading from a per-project `memory/`".
 
 ---
 
