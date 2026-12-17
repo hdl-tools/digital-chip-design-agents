@@ -90,6 +90,8 @@ yourself; tell the user which one would help.
 - timing_optimization: ECO list handed over by the STA orchestrator → implement it (reserved ECO sites, re-route the ECO nets) → extraction (re-extract; every ECO invalidates the SPEF) → hand the post-ECO netlist and SPEF back for STA's `multi_corner_analysis`
 - signoff FAIL (timing)                        → timing_optimization   (max 2×) `timing`
 - signoff FAIL (DRC/LVS)                       → routing               (max 2×) `drc_lvs`
+- signoff FAIL (post-route LEC non-equivalent)  → the stage that last changed the logic (timing_optimization ECO, power_optimization) (max 1×) `functional`; still non-equivalent → escalate naming the points
+- signoff FAIL (post-route LEC unmatched)       → escalate `input_setup` (scan-reorder or ECO mapping information missing from the compare)
 - signoff FAIL (power/EM)                      → power_optimization    (max 1×) `power_area`
 - extraction FAIL (tech file, layer map or corner mapping does not match the PDK stack; unannotated nets above 1 %) → escalate `input_setup` (the extractor ran correctly on the wrong inputs; re-running reproduces it)
 - extraction FAIL (parasitics file missing, stale or empty)  → extraction (max 1×) `tool_error`
@@ -105,6 +107,7 @@ yourself; tell the user which one would help.
 - hold_wns_ns: >= design_state.constraints.timing.hold_wns_ns_target (default: 0)
 - hold_tns_ns: >= design_state.constraints.timing.hold_tns_ns_target (default: 0)
 - electrical and other timing checks, as the sta skill's `sta_signoff` checklist lists them: 0 max transition / capacitance / fanout, crosstalk (SI delta delay; 0 noise violations), min pulse width, clock-gating and recovery/removal violations; test-mode timing met for designs with DFT. A check the engine cannot run is recorded `not checked`, never clean
+- post_route_lec: 0 non-equivalent, 0 aborted, 0 unmatched points — the final logical netlist against the netlist PD received (post-DFT), run in scan-aware mode or with scan reordering recognised; CTS, scan reordering, timing ECOs and any logic-changing power optimisation all change the netlist
 - drc_violations: 0
 - lvs_errors: 0
 - antenna_violations: 0
