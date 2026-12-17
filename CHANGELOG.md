@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### issue #159: DFT inserts BIST and JTAG before scan, and signs off what its skill lists
+
+#### Fixed
+
+- **Stage order.** `dft_architecture → bist_insertion → jtag_setup → scan_insertion → atpg →
+  dft_signoff`. ATPG used to run before the MBIST controllers, TAP and boundary-scan cells were
+  inserted, so its coverage was not for the final netlist. A new rule re-runs `scan_insertion`
+  and `atpg` after any later netlist change (a BIST or JTAG fix, a test point). The skill's
+  stage sections and `docs/DFT_Flow.md` follow the new order.
+- **Sign-off matches the skill.** The agent's criteria add transition coverage, good-machine
+  simulation of the full pattern set with its negative control, patterns generated on the final
+  netlist, MBIST coverage and LEC against the pre-DFT netlist; coverage targets come from
+  `constraints.dft.*` instead of a hard-coded 99.0. New loop-backs cover a transition-coverage
+  shortfall, a good-machine mismatch and a failed LEC.
+- **CSRs stay on scan chains.** "Memory-mapped registers" are no longer excluded from scan; only
+  MBIST controllers and TAP/boundary-scan cells are, by decision.
+- **One compression rule.** Compression is decided at `dft_architecture` from the ATE budget
+  (above 100K flip-flops when none is given), replacing the contradictory 1M / 100K thresholds.
 ### issue #157: equivalence checking counts every verdict
 
 #### Fixed
