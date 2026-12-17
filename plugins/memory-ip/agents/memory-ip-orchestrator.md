@@ -73,7 +73,7 @@ Each stage must return:
   "stage": "<stage_name>",
   "status": "PASS | FAIL | WARN",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "qor": {},
   "issues": [{"severity": "ERROR|WARN", "description": "...", "fix": "..."}],
@@ -109,6 +109,7 @@ Every `history[]` entry carries both fields. `failure_class` says *what* went wr
 | `drc_lvs` | `regenerate` |
 | `tool_error` | `regenerate` |
 | `input_setup` | `escalate` |
+| `tool_missing` | `escalate` |
 | `spec_gap` | `escalate` |
 | `resource_limit` | `escalate` |
 
@@ -131,6 +132,18 @@ the input set (two paths named for one file, a file this run did not write, a ch
 aborted before it ran), change nothing in the artifact, and escalate with the input to
 repoint.
 
+`tool_missing` means the tool did not run at all: the flow needs a tool, a version of it, or a
+license that this environment does not provide — not installed, not on PATH, its module not
+loaded, older than the version the flow requires, or no license seat. It is not `tool_error`
+(the tool ran and crashed or misbehaved: a retry may pass), not `input_setup` (the tool ran on
+the wrong files), and not `resource_limit` (a loop cap or compute budget was exhausted). As
+with `input_setup`, the artifact was never evaluated and a retry reproduces the failure:
+change nothing in it, report every gate the tool would have run as NOT RUN, and escalate with
+a `reason` naming the tool, where it was looked for (PATH, module system, MCP server,
+wrapper), the version or license required if that is what failed, and the fix — install it
+(the infrastructure orchestrator writes a reviewable install script), load its module, point
+the flow at an installed alternative from Tool Options, or supply the license.
+
 A FAIL or WARN that a Loop-Back Rules row sends to another stage records
 `decision: "loop_back"`, not `"proceed"`. `"proceed"` means the stage's own result
 allowed the flow to continue; `"escalate"` is terminal. The target stage is named by
@@ -148,10 +161,10 @@ overridden by a mapped `regenerate`, and a row that still has an iteration left 
 overridden by a mapped `escalate`. Record the mapped `retry_strategy` anyway, so the
 disagreement stays visible in `history[]` instead of being resolved silently. Stage Gating and
 Escalation items 4 and 7 are different in kind: they stop a loop on evidence (the fault is
-upstream, or the retries are not converging), whatever the row still allows. `input_setup` is
-the one class that does the same: no Loop-Back Rules row overrides it, because every row that
-loops back sends the failure to a stage that edits the artifact, and the artifact is not what
-is wrong.
+upstream, or the retries are not converging), whatever the row still allows. `input_setup` and
+`tool_missing` are the classes that do the same: no Loop-Back Rules row overrides them, because
+every row that loops back sends the failure to a stage that edits the artifact, and the
+artifact is not what is wrong.
 
 Where a condition has **no** Loop-Back Rules row at all, there is nothing to defer to and no
 class to map from. Do not invent a `failure_class` to manufacture one: record the stage
@@ -558,7 +571,7 @@ History entry to append:
   "stage": "<final stage reached>",
   "decision": "proceed | loop_back | escalate | abandoned | await_approval",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "suggested_next_step": "proceed | loop_back_to:<stage> | retry_stage | escalate | abandon",
   "reason": "<one-sentence summary of outcome>",

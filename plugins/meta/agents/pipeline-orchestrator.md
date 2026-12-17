@@ -158,6 +158,10 @@ Apply the decision table in the pipeline-orchestration skill (Programmatic branc
   (filelist, include path, config, generated headers), so the design was never evaluated: do
   not open a `fix_request`, do not re-dispatch either orchestrator, and carry the child's
   `reason` — the input to repoint — into `pending_approval.reason`.
+- If either of those terminal entries carries `failure_class=tool_missing`: escalate
+  immediately, the same way. The tool never ran, so nothing was evaluated and no retry can
+  change that: do not open a `fix_request`, do not re-dispatch, and carry the child's `reason`
+  — the tool and how to provide it — into `pending_approval.reason`.
 - If `verification_status.signoff=true` (or `formal_signoff=true` for formal flows) AND no
   new open `fix_requests[]` entry was written: loop converged → proceed to
   `signoff_or_escalate` (success branch).
@@ -267,10 +271,10 @@ scoped, report-only `tool_discovery` task naming the replay domains; it installs
 Block until done. If every domain has at least one usable tool (open-source or proprietary,
 per that domain's Tool Options) → `dispatch_replay_domain`. If any has none, start nothing:
 set the chain `halted` (`halt_reason` names the domain and the missing tools) and take the
-escalation branch of `signoff_or_escalate` with `failure_class: "input_setup"` and the reason
-`input_setup: no usable tool for <domain> (<tools looked for>) - install it with the
-infrastructure orchestrator or point the domain at an installed tool, then re-invoke me to
-resume the replay`. If the preflight itself cannot run, say so and go on: each domain still
+escalation branch of `signoff_or_escalate` with `failure_class: "tool_missing"` and the reason
+`tool_missing: no usable tool for <domain> (<tools looked for>, where they were looked for) -
+install it with the infrastructure orchestrator, load its module, or point the domain at an
+installed tool, then re-invoke me to resume the replay`. If the preflight itself cannot run, say so and go on: each domain still
 reports a missing tool as NOT RUN.
 
 ### dispatch_replay_domain
@@ -323,7 +327,7 @@ domain's key is the one `invalidate_downstream` names (`rtl`, `verification_stat
    and log) → `status: "halted"`, `halt_reason: "long-running job <id> (<log>) of <domain>
    still running; re-invoke when it has finished"`, `history[]` entry with `decision:
    "await_approval"`, and exit. Never report that domain as signed off.
-6. **Anything else** (escalation, `input_setup`, `spec_gap`, `confidence: low`, a missing
+6. **Anything else** (escalation, `input_setup`, `tool_missing`, `spec_gap`, `confidence: low`, a missing
    tool, a stale input it refused to consume) → `status: "halted"`, `halt_reason` quoting the
    domain's terminal `reason`, and take the escalation branch of `signoff_or_escalate`
    carrying that `reason` and `failure_class`. Resolving it is the user's; clearing
@@ -368,9 +372,9 @@ replayed domains with their sign-off results and the before/after measurement, a
 2. Reset `cross_domain_iteration_count` to 0. Set `pipeline_session_id` to null.
 3. Append a pipeline-orchestrator history entry with `decision=proceed`, `confidence=high`, `failure_class=none`, `retry_strategy=none`, `suggested_next_step=proceed`, and a one-line convergence summary. If a replay chain is `running` or `halted`, continue at `check_replay_domain` for its `current_domain`; else if an architecture refinement is pending (see `detect_open_fix_requests`), continue at `claim_refinement`; otherwise exit.
 
-**Escalation branch** (cap exceeded, RTL abandoned, wrong input set, unreliable result, an abandoned architecture refinement, the architecture refinement cap, or a replay chain halted by an escalation or a diverged refinement): perform an atomic RMW of `design_state.json`:
+**Escalation branch** (cap exceeded, RTL abandoned, wrong input set, missing tool, unreliable result, an abandoned architecture refinement, the architecture refinement cap, or a replay chain halted by an escalation or a diverged refinement): perform an atomic RMW of `design_state.json`:
 1. Set `pending_approval = { "type": "escalation", "stage": null, "agent": "pipeline-orchestrator", "reason": "<existing reason or '<failure_class>: fix_request loop exceeded <max_cross_domain_iterations> cross-domain iterations — relax the constraint, raise the cap, or accept current QoR'>", "fix_request_id": "<id>", "last_summary": "<last RTL response diff_summary>", "requires_user": true }`. The `reason` must carry the `failure_class` plus actionable guidance (what the user must supply to unblock — see the Actionable escalation guidance subsection of the pipeline-orchestration skill). If `pending_approval.reason` already exists (e.g., from divergence detection), preserve it; only set the iteration-cap template if `reason` is empty/undefined, or append the iteration-cap text to the existing reason.
-2. Append history entry with `decision=escalate`, `confidence=low`, `failure_class=resource_limit` (cap exceeded) or `functional` (divergence detected) or `input_setup` (a child reported it) or the re-verifier's `failure_class` if escalating on low confidence, `retry_strategy=escalate`, `suggested_next_step=escalate`, and `reason` summarising the last iterations.
+2. Append history entry with `decision=escalate`, `confidence=low`, `failure_class=resource_limit` (cap exceeded) or `functional` (divergence detected) or `input_setup` / `tool_missing` (a child reported it, or `preflight_tools` found a domain with no usable tool) or the re-verifier's `failure_class` if escalating on low confidence, `retry_strategy=escalate`, `suggested_next_step=escalate`, and `reason` summarising the last iterations.
 3. Print a clear escalation message to the user: include the fix_request id, failure class, the actionable guidance (what to supply), summary, and the last RTL diff attempted.
 
 For an abandoned architecture refinement, `fix_request_id` is `null`, the history entry's
@@ -409,7 +413,7 @@ Each stage must return:
   "stage": "<stage_name>",
   "status": "PASS | FAIL | WARN",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "qor": {},
   "issues": [{"severity": "ERROR|WARN", "description": "...", "fix": "..."}],
@@ -593,7 +597,7 @@ own, so `decision` never needs a `loop_back` value here):
   "stage": "signoff_or_escalate | refinement_handoff | start_replay | preflight_tools | check_replay_domain | check_convergence | replay_close",
   "decision": "proceed | escalate | await_approval",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "suggested_next_step": "proceed | loop_back_to:<stage> | retry_stage | escalate | abandon",
   "reason": "<convergence or escalation summary>",

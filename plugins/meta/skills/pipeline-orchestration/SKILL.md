@@ -297,8 +297,8 @@ is the strategy label read by the pipeline-orchestrator alongside `confidence` a
 Every failure is categorised so recovery is determined programmatically rather than by
 prose. Two fields work together on each `history[]` entry:
 
-- `failure_class` — *what* went wrong (an 11-value enum; `input_setup` was added to the
-  original ten).
+- `failure_class` — *what* went wrong (a 12-value enum; `input_setup` and `tool_missing` were
+  added to the original ten).
 - `retry_strategy` — *how* to recover, derived deterministically from `failure_class`.
 
 `retry_strategy` ∈ `none | regenerate | refine | escalate`:
@@ -338,6 +338,7 @@ fails if the two drift.
 | `drc_lvs` | `regenerate` | re-run place/route from a clean state | — |
 | `tool_error` | `regenerate` | re-run the same stage from scratch (≡ `retry_stage`) | invalid_rtl |
 | `input_setup` | `escalate` | the tool ran correctly on the wrong inputs (filelist, include path, config, generated headers, library views) — a retry reproduces it and the artifact was never evaluated | — |
+| `tool_missing` | `escalate` | the tool did not run: not installed, not loaded, too old, or no license — a retry reproduces it and the artifact was never evaluated | — |
 | `spec_gap` | `escalate` | ambiguous/missing spec — needs user clarification | incomplete_spec |
 | `resource_limit` | `escalate` | iteration cap / memory exceeded — human decision | — |
 
@@ -355,6 +356,14 @@ to be wrong. `input_setup` therefore always escalates, and no Loop-Back Rules ro
 Adding the value does not change `format_version`: a reader that does not know it falls
 through to the decision table's "prefer `escalate`" rule, which is the intended action.
 
+`tool_missing` (#152) is separate from all three of its neighbours. A missing tool is not a
+`tool_error`: `regenerate` re-runs a stage that cannot start, every time. It is not
+`input_setup`: nothing was read, so there is no input to repoint. And it is not
+`resource_limit`: no cap or budget was spent. Its fix is in the environment — install the tool,
+load its module, choose an installed alternative, supply the license — so it always escalates,
+and no Loop-Back Rules row overrides it. For the same reason as `input_setup`, it leaves
+`format_version` unchanged.
+
 #### Actionable escalation guidance
 
 Whenever `retry_strategy` resolves to `escalate` **or** a max-iteration cap is hit, the
@@ -366,6 +375,7 @@ what the user must supply to unblock the flow. For a domain orchestrator that is
 - `spec_gap` → "spec_gap: clarify <ambiguous requirement> — provide the intended <behaviour/value>."
 - `resource_limit` → "resource_limit: loop cap (N) reached on <stage> — relax the constraint, raise the cap, or accept current QoR."
 - `input_setup` → "input_setup: <header/file> resolves from <path used> ahead of <path intended> — repoint <filelist/include path/config> and re-run; no design file was changed."
+- `tool_missing` → "tool_missing: `<tool>` (<version or license required>) not found in <PATH / module system / MCP> — install it (install-missing-tools/install-<tool>.sh), load its module, or point <domain> at an installed alternative; nothing was run."
 
 ### format_version
 
@@ -472,6 +482,7 @@ table (evaluated in order):
 | `low` | any | any | `escalate` | Escalate — result unreliable, human review required |
 | `low` | any | any | any (not escalate) | Escalate — low confidence overrides any retry intent |
 | any | `input_setup` | `escalate` | any | Escalate via `pending_approval` — never re-dispatch and never open a `fix_request`; reason names the input to repoint |
+| any | `tool_missing` | `escalate` | any | Escalate via `pending_approval` — never re-dispatch and never open a `fix_request`; reason names the tool and how to provide it |
 | any | `tool_error` | `regenerate` | `retry_stage` | Re-dispatch the same orchestrator once; if still `tool_error`, escalate |
 | any | `drc_lvs` \| `connectivity` | `refine` | `loop_back_to:<stage>` | Re-dispatch the generating orchestrator from a clean slate with the error log |
 | any | `functional` \| `coverage_gap` | `refine` | `escalate` | Append new `fix_request` and loop back via RTL orchestrator |
