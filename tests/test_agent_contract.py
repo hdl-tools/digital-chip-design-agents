@@ -2170,3 +2170,227 @@ def test_replay_example_matches_the_handoff_contract():
     assert all(state[k]["signoff"] is False and state[k]["stale_reason"] for k in invalidated)
     assert state["architecture"]["refinement_history"][-1]["status"] == "serviced"
     assert state["architecture"]["refinement_needed"] is False
+
+
+# ── issue #150 (#135 Phase 2): the approved refinement replay chain ─────────
+
+RTL_AGENT = REPO_ROOT / "plugins" / "rtl-design" / "agents" / "rtl-design-orchestrator.md"
+REPLAY_EXAMPLES = (
+    "design_state.arch_refinement_replay_halted.json",
+    "design_state.arch_refinement_replay_converged.json",
+    "design_state.arch_refinement_replay_diverged.json",
+)
+REPLAY_STAGES = ("start_replay", "preflight_tools", "dispatch_replay_domain",
+                 "check_replay_domain", "check_convergence", "replay_close")
+
+
+def _chain_problems(state: dict) -> list[str]:
+    """Cross-field invariants of a replay chain that JSON Schema cannot express."""
+    chain = state.get("refinement_replay")
+    if not chain:
+        return []
+    problems = []
+    domains, done = chain["replay_domains"], chain["completed_domains"]
+    if done != domains[:len(done)]:
+        problems.append("completed_domains is not a prefix of replay_domains")
+    expected = domains[len(done)] if len(done) < len(domains) else None
+    if chain["current_domain"] != expected:
+        problems.append(f"current_domain {chain['current_domain']!r} is not {expected!r}")
+    cap = state.get("pipeline_config", {}).get("max_arch_refinement_iterations", 1)
+    count = state.get("arch_refinement_iteration_count") or 0
+    if count > cap:
+        problems.append(f"arch_refinement_iteration_count {count} exceeds the cap {cap}")
+    if chain["status"] == "converged" and count != 0:
+        problems.append("a converged chain did not reset arch_refinement_iteration_count")
+    serviced = [e["requested_at"] for e in state["architecture"].get("refinement_history", [])
+                if e.get("status") == "serviced"]
+    if chain["refinement_id"] not in serviced:
+        problems.append("refinement_id names no serviced refinement")
+    approvals = [a for a in state.get("approved_checkpoints", [])
+                 if a.get("stage") == "refinement_replay"]
+    if chain["refinement_id"] not in [a.get("refinement_id") for a in approvals]:
+        problems.append("no refinement_replay approval names this refinement_id")
+    for domain in done:
+        key = {"rtl-design": "rtl", "verification": "verification_status",
+               "formal": "verification_status"}.get(domain, domain)
+        if state.get(key, {}).get("stale_reason"):
+            problems.append(f"completed domain {domain} still carries a stale_reason")
+    return problems
+
+
+def test_pipeline_has_a_replay_chain():
+    text = _read(PIPELINE_AGENT)
+    assert ("detect_open_fix_requests → start_replay → preflight_tools → dispatch_replay_domain"
+            " → check_replay_domain → check_convergence → replay_close") in text
+    for stage in REPLAY_STAGES:
+        assert f"\n### {stage}\n" in text, stage
+    # The fix loop's stage sequence stays the first line (it is what _stage_sequence reads).
+    assert _stage_sequence(text)[-1] == "signoff_or_escalate"
+
+
+def test_replay_starts_only_on_an_approval_naming_the_refinement():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert '`stage: "refinement_replay"` and that `refinement_id`' in detect
+    assert "An entry naming another refinement id approves nothing" in detect
+    assert "Never treat silence, a cleared `pending_approval`" in detect
+    start = _flat(_pipeline_stage("start_replay"))
+    assert "Entered only with the approval" in start
+    assert "Set `pending_approval` to null" in start
+    block = json.loads(JSON_FENCE.findall(_pipeline_stage("start_replay"))[0])
+    assert block["status"] == "running" and block["completed_domains"] == []
+
+
+def test_replay_runs_one_domain_at_a_time_and_resumes():
+    dispatch = _pipeline_stage("dispatch_replay_domain")
+    for agent in ("chip-design-rtl:rtl-design-orchestrator",
+                  "chip-design-verification:verification-orchestrator",
+                  "chip-design-formal:formal-orchestrator",
+                  "chip-design-synthesis:synthesis-orchestrator",
+                  "chip-design-dft:dft-orchestrator",
+                  "chip-design-sta:sta-orchestrator",
+                  "chip-design-pd:physical-design-orchestrator"):
+        assert f"`{agent}`" in dispatch, agent
+    flat = _flat(dispatch)
+    assert "`refinement_id: <refinement_id>`" in flat, "RTL is not put in rework mode"
+    assert "Do not wait on that job yourself or poll it in a loop" in flat
+    check = _flat(_pipeline_stage("check_replay_domain"))
+    for halt in ("**A checkpoint**", "**A job handed over**", "**Anything else**"):
+        assert halt in check, halt
+    assert '`status: "halted"`' in check
+    assert "run the fix loop" in check
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "resume at `dispatch_replay_domain` for `current_domain`" in detect
+    assert "never re-dispatch a domain in `completed_domains`" in _flat(_read(PIPELINE_AGENT))
+    assert "Never run two replay domains in parallel" in _flat(_read(PIPELINE_AGENT))
+
+
+def test_replay_preflights_tools_before_any_domain_runs():
+    pre = _flat(_pipeline_stage("preflight_tools"))
+    assert "chip-design-infrastructure:infrastructure-orchestrator" in pre
+    assert "report-only `tool_discovery`" in pre and "it installs nothing" in pre
+    assert "start nothing" in pre
+
+
+def test_convergence_check_escalates_divergence_without_another_refinement():
+    conv = _flat(_pipeline_stage("check_convergence"))
+    assert "**Closed**" in conv and "`constraint_closed: true`" in conv
+    assert "**Diverged**" in conv and "Do not claim the new request, whatever the cap allows" in conv
+    assert "**Superseded**" in conv
+    close = _flat(_pipeline_stage("replay_close"))
+    assert "reset `arch_refinement_iteration_count` to 0" in close
+
+
+def test_architecture_refinements_are_capped():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "`pipeline_config.max_arch_refinement_iterations` (default 1)" in detect
+    assert "`failure_class: \"resource_limit\"`" in detect
+    claim = _flat(_pipeline_stage("claim_refinement"))
+    assert "increment `arch_refinement_iteration_count`" in claim
+    assert "before the dispatch, never after" in claim
+    rule4 = _flat(_read(PIPELINE_AGENT).split("4. Never modify", 1)[1].split("\n5. ", 1)[0])
+    assert "You own `arch_refinement_iteration_count` and `refinement_replay`" in rule4
+    assert "Never set a domain's `signoff` to `true` or clear its `stale_reason`" in rule4
+
+
+def test_only_the_pipeline_writes_the_replay_chain():
+    """Domain orchestrators read refinement_replay (Stale Sign-off item 4) but never write it."""
+    for path in AGENT_FILES:
+        if path == PIPELINE_AGENT:
+            continue
+        text = _flat(_read(path))
+        if "refinement_replay`" in text and "arch_refinement_iteration_count" in text:
+            assert "Never write `refinement_replay` or `arch_refinement_iteration_count`" in text, _rel(path)
+
+
+@pytest.mark.parametrize("path", STALE_TARGETS, ids=_rel)
+def test_domains_know_how_to_act_inside_a_replay_chain(path):
+    section = _flat(_read(path).split("## Stale Sign-off", 1)[1].split("\n## ", 1)[0])
+    assert "**Inside a replay chain.**" in section
+    assert "Run your full flow to sign-off" in section
+    assert "Never write `refinement_replay` or `arch_refinement_iteration_count`" in section
+
+
+def test_rtl_has_a_rework_mode():
+    text = _read(RTL_AGENT)
+    rule = _flat(text.split("12. Rework mode (#150):", 1)[1].split("\n<!--", 1)[0])
+    assert "the prompt passes a `refinement_id`" in rule
+    assert "its `status` is not `serviced`, edit nothing and escalate `spec_gap`" in rule
+    assert "**Plan from the difference, not from scratch**" in rule
+    assert "Record the plan in `rtl.rework`" in rule
+    assert "no gate may be judged unaffected and skipped" in rule
+    assert "never raise a refinement request yourself" in rule
+    assert "`rtl.stale_reason: null` in the same atomic write" in rule
+    assert "Do not claim, close or edit any `fix_requests[]` entry in rework mode" in rule
+    fields = JSON_FENCE.findall(text.split("Domain fields to merge:", 1)[1])[0]
+    for key in ('"rework"', '"modules_changed"', '"modules_added"', '"modules_removed"',
+                '"modules_unchanged"'):
+        assert key in fields, key
+    assert "module_planning FAIL in rework mode" in text
+
+
+def test_meta_experience_record_carries_replay_metrics():
+    record = JSON_FENCE.findall(_read(PIPELINE_AGENT).split("### Write (session end)", 1)[1])[0]
+    for key in ("replay_domains_completed", "replay_constraint_closed", "time_to_replay_converge",
+                "replay_halted", "replay_converged", "replay_diverged", "replay_superseded"):
+        assert key in record, key
+
+
+@pytest.mark.parametrize("name", REPLAY_EXAMPLES)
+def test_replay_chain_examples_validate_and_hold_their_invariants(name):
+    state = json.loads(_read(EXAMPLES / name))
+    errors = list(_validator().iter_errors(state))
+    assert not errors, [e.message for e in errors]
+    assert _chain_problems(state) == []
+
+
+@pytest.mark.parametrize("mutate,needle", [
+    (lambda s: s["refinement_replay"].update(completed_domains=["verification"]), "prefix"),
+    (lambda s: s["refinement_replay"].update(current_domain="synthesis"), "current_domain"),
+    (lambda s: s.update(arch_refinement_iteration_count=2), "exceeds the cap"),
+    (lambda s: s["refinement_replay"].update(refinement_id="2026-01-01T00:00:00Z"), "serviced"),
+    (lambda s: s.update(approved_checkpoints=[]), "approval"),
+    (lambda s: s["rtl"].update(stale_reason="old"), "stale_reason"),
+])
+def test_replay_chain_invariants_catch_a_broken_state(mutate, needle):
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay_halted.json"))
+    mutate(state)
+    assert any(needle in p for p in _chain_problems(state)), _chain_problems(state)
+
+
+def test_converged_chain_resets_the_counter():
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay_converged.json"))
+    state["arch_refinement_iteration_count"] = 1
+    assert any("reset" in p for p in _chain_problems(state))
+
+
+@pytest.mark.parametrize("name,needle", [
+    ("design_state.replay_converged_with_current_domain.json", "'synthesis' is not of type 'null'"),
+    ("design_state.replay_approval_without_refinement_id.json", "refinement_id"),
+    ("design_state.replay_halted_without_reason.json", "is not of type 'string'"),
+    ("design_state.replay_bad_domain.json", "layout"),
+])
+def test_replay_negative_examples_fail_for_the_stated_reason(name, needle):
+    errors = list(_validator().iter_errors(json.loads(_read(EXAMPLES / "invalid" / name))))
+    assert errors, f"{name} validated clean"
+    def messages(errs):
+        for e in errs:
+            yield e.message
+            yield from messages(e.context)
+    text = " ".join(messages(errors))
+    assert needle in text, f"{name} was rejected for another reason: {text[:300]}"
+
+
+def test_handoff_names_the_refinement_id():
+    block = json.loads(JSON_FENCE.findall(_pipeline_stage("refinement_handoff"))[0])
+    assert "refinement_id" in block
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay.json"))
+    assert (state["pending_approval"]["refinement_id"]
+            == state["architecture"]["refinement_history"][-1]["requested_at"])
+
+
+def test_replay_chain_is_documented():
+    skill = _read(PIPELINE_SKILL)
+    assert "### Architecture refinement replay chain (#150)" in skill
+    assert "Architecture refinement **replay** (#135 Phase 2)" not in skill
+    for doc in (MEMORY_README, REPO_ROOT / "FUTURE_WORK.md", REPO_ROOT / "CHANGELOG.md"):
+        assert "#150" in _read(doc), _rel(doc)

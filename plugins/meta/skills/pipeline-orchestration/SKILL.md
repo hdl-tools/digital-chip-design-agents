@@ -119,6 +119,7 @@ of the enums, required fields, and the `failure_class → retry_strategy` map be
 - `approved_checkpoints[]` is written by the user (or by an orchestrator executing an explicit approval instruction) and read by all orchestrators.
 - Architecture refinement: synthesis, PD and STA write `architecture.refinement_needed` and an `open` `refinement_request`; only the `pipeline-orchestrator` sets `refinement_request.status` to `claimed` or `abandoned` (and back to `open` when an architecture checkpoint halts the run); only the `architecture-orchestrator` closes a request, archiving it in `refinement_history[]` with `status: "serviced"`.
 - Only the `pipeline-orchestrator` sets a domain's `stale_reason` (with `signoff=false`); only that domain's own orchestrator clears it, when it signs off again. `pending_approval.type: "refinement_replay"` is the pipeline-orchestrator's alone.
+- Only the `pipeline-orchestrator` writes `refinement_replay` (the replay chain) and `arch_refinement_iteration_count`. The user approves a replay with an `approved_checkpoints[]` entry `{ "stage": "refinement_replay", "refinement_id": "<id>" }`, or by asking the pipeline-orchestrator to "approve refinement replay".
 - All agents may append to `fix_request.history[]` but must not overwrite each other's entries.
 
 ### Iteration cap
@@ -449,7 +450,7 @@ a type-specific message:
 - `type: "checkpoint"`: "Checkpoint `<stage>` is awaiting human approval (set by `<agent>`). Approve or skip to continue."
 - `type: "escalation"`: (existing message) "Fix-request loop escalation — review required."
 - `type: "constraint_gap"`: "Stage `<stage>` is missing required constraint(s) (set by `<agent>`). Populate `design_state.constraints` and clear `pending_approval` to continue."
-- `type: "refinement_replay"`: "Architecture refinement was serviced; re-run `<replay_domains>` in order against `<selected_candidate>`, check that `<constraint_ref>` closed, then clear `pending_approval`."
+- `type: "refinement_replay"`: if `approved_checkpoints[]` approves this `refinement_id`, the pipeline-orchestrator starts the replay chain instead; otherwise "Architecture refinement was serviced; approve the replay to have me re-run `<replay_domains>` in order against `<selected_candidate>` and check that `<constraint_ref>` closed — or re-run them yourself and clear `pending_approval`."
 
 #### Per-stage history trace (format_version 1.3)
 
@@ -501,6 +502,7 @@ Spawn form for the Agent/Task tool:
 - RTL: `subagent_type: chip-design-rtl:rtl-design-orchestrator`
 - Verification: `subagent_type: chip-design-verification:verification-orchestrator`
 - Formal: `subagent_type: chip-design-formal:formal-orchestrator`
+- Replay chain only (#150): Synthesis `chip-design-synthesis:synthesis-orchestrator`, DFT `chip-design-dft:dft-orchestrator`, STA `chip-design-sta:sta-orchestrator`, PD `chip-design-pd:physical-design-orchestrator`, and the tool preflight `chip-design-infrastructure:infrastructure-orchestrator`
 
 Always pass the `fix_request.id` in the subagent prompt so the child can locate its work item without scanning the whole array.
 
@@ -526,8 +528,8 @@ no `fix_request` is open (open ones always go first):
    `verification_status`) and a `stale_reason` naming the refinement. Nothing else changes.
 4. **Hand off** — `pending_approval.type: "refinement_replay"` with `replay_domains` (fixed
    order: rtl-design, verification, formal, synthesis, dft, sta, pd; invalidated domains plus
-   the requester), `selected_candidate`, `constraint_ref` and `measured`. No replay runs
-   unattended.
+   the requester), `refinement_id`, `selected_candidate`, `constraint_ref` and `measured`.
+   No replay runs unattended: the user approves it, or replays by hand and clears it.
 
 A domain whose state carries a non-null `stale_reason` is not signed off, whatever else it
 says. Downstream orchestrators do not consume it as a signed-off input and say so; a domain
@@ -537,13 +539,42 @@ Stale Sign-off section in each orchestrator.
 These fields are additive and optional, so `format_version` stays `"1.5"`; a request with no
 `status` is `open`. Example states: `examples/design_state.arch_refinement*.json`.
 
+### Architecture refinement replay chain (#150)
+
+Once the user approves a `refinement_replay` (an `approved_checkpoints[]` entry with
+`stage: "refinement_replay"` and its `refinement_id`), the next pipeline-orchestrator run
+replays the invalidated domains itself:
+
+1. **Start** — writes `refinement_replay` (`status: "running"`, `replay_domains`,
+   `completed_domains: []`, `current_domain`, `constraint_ref`, `requested_by`, …) and clears
+   `pending_approval`.
+2. **Preflight** — the infrastructure orchestrator's `tool_discovery`, report-only, for every
+   replay domain. A domain with no usable tool halts the chain before anything re-runs.
+3. **One domain at a time**, in `replay_domains` order. `rtl-design` runs in **rework mode**
+   (the RTL orchestrator's Behaviour Rule 12): it diffs the old and refined
+   microarchitecture, re-implements only the changed modules (`rtl.rework`), and re-runs
+   every gate on the whole block. Every other domain runs its full flow. A domain is done when
+   it signs off with `stale_reason` cleared; a `fix_request` it opens goes through the fix
+   loop inside the chain.
+4. **Halt and resume** — a domain's checkpoint, a long PD/STA job it hands over, or an
+   escalation sets `status: "halted"` with `halt_reason`; the next invocation, once
+   `pending_approval` is clear, resumes at `current_domain`. Completed domains never re-run.
+   A `running` chain idle for 10 minutes is treated as interrupted and resumed.
+5. **Convergence** — after the requester signs off: `constraint_closed: true` and the chain
+   goes on. If the requester fails the same `constraint_ref` again (or re-requests a
+   refinement on it), the chain is `diverged` and escalates, whatever the cap. A new request
+   on a different constraint makes it `superseded`.
+6. **Close** — all domains signed off: `status: "converged"`, and
+   `arch_refinement_iteration_count` resets to 0.
+
+`arch_refinement_iteration_count` counts architecture dispatches since the last converged
+chain, and `pipeline_config.max_arch_refinement_iterations` (default 1) caps it: past the cap
+an open refinement escalates (`resource_limit`) instead of being dispatched. All the new
+fields are optional, so `format_version` stays `"1.5"`. Example states:
+`examples/design_state.arch_refinement_replay_{halted,converged,diverged}.json`.
+
 ### V2 extension points (not wired in V1)
 
-- Architecture refinement **replay** (#135 Phase 2): an RTL rework mode, the
-  RTL → verification/formal → synthesis → requester replay chain, the convergence check on
-  `constraint_ref`, a separate `max_arch_refinement_iterations` cap, mid-chain checkpoints
-  and long-running PD/STA replays. Phase 1 (below) stops at a `refinement_replay` approval
-  and the user re-runs the listed domains.
 - Formal property-bug routing: `failure_class=formal_cex` with `suspected_owner=formal`
   would route to the formal orchestrator instead of RTL. Not implemented in V1.
 - **LEC unmatched-points loop**: `lec_run: unmatched points` in `formal-orchestrator.md` is intentionally **not** connected to the fix_request protocol in V1. LEC failures are netlist↔RTL mismatches introduced at synthesis — the correct consumer is `synthesis-orchestrator`, not `rtl-design-orchestrator`. Deferred to V2.
@@ -556,6 +587,8 @@ These fields are additive and optional, so `format_version` stays `"1.5"`; a req
 - `fix_request_abandonment_rate` — fraction of `fix_requests` that reach `status=abandoned` (target: 0%)
 - `arch_refinement_count` — architecture dispatches per run (0 or 1; recorded in the meta experience record)
 - `time_to_refinement_close` — seconds from `refinement_request.requested_at` to the serviced `refinement_history[]` entry
+- `time_to_replay_converge` — seconds from `refinement_replay.started_at` to `replay_close`
+- `replay_divergence_rate` — fraction of replay chains that end `diverged` (target: low; a high rate means refinements are guessing)
 
 ## Output Required
 
@@ -563,4 +596,5 @@ These fields are additive and optional, so `format_version` stays `"1.5"`; a req
 - `design_state.json` with `cross_domain_iteration_count` updated
 - `<MEM>/meta/experiences.jsonl` entry for this run (`<MEM>` = the memory root resolved as the pipeline-orchestrator's `## Memory` section, or any domain skill's Pre-run Context, describes; not the literal `memory/` directory)
 - `design_state.json` with any serviced refinement's downstream sign-offs invalidated and a `refinement_replay` `pending_approval`, or an abandoned refinement escalated
-- A console summary to the user: which fix_requests were processed, how many iterations, any architecture refinement serviced and the domains to replay, and the outcome (converged / escalated / refinement handed off / no open requests)
+- `design_state.json` with `refinement_replay` showing where an approved replay chain stands (running, halted with its reason, converged, diverged or superseded)
+- A console summary to the user: which fix_requests were processed, how many iterations, any architecture refinement serviced and the domains to replay, the replay chain's progress and before/after measurement, and the outcome (converged / escalated / refinement handed off / replay halted / replay converged / replay diverged / no open requests)
