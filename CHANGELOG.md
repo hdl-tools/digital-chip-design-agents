@@ -20,6 +20,46 @@
   MBIST controllers and TAP/boundary-scan cells are, by decision.
 - **One compression rule.** Compression is decided at `dft_architecture` from the ATE budget
   (above 100K flip-flops when none is given), replacing the contradictory 1M / 100K thresholds.
+### issue #161: wrappers, MCP servers and analysis tools work outside a checkout
+
+Agents named wrappers by a repo-relative path, and the installers copied only `agents/`,
+`skills/` and `.claude-plugin/`, so an installed agent had no wrappers or MCP servers, the
+`chip-design-memory` server failed to start, and `qor_trends.py` was nowhere to be found.
+
+#### Fixed
+
+- **Runtime tree.** `memory_root.py --init`, which every installer runs, now also installs
+  `<data>/chip-design-agents/digital/runtime/` in the repository's layout: the wrappers and MCP
+  server scripts, the `mcp-*.json` configs (with `/absolute/path/to` filled in to point at the
+  tree), `memory_root.py`, `distill.py`, `tools/experience_search.py` and `tools/qor_trends.py`.
+  Each entry is replaced whole, so a file removed upstream does not linger.
+- **Plugin cache** gets the infrastructure plugin's `tools/` and `mcp/` (all three installers),
+  without `__pycache__`; the npm package ships `tools/experience_search.py` and
+  `tools/qor_trends.py`.
+- **Wrapper lookup** (new shared block "Wrapper and MCP Location", synced to the 13 agents that
+  use wrappers): checkout → plugin cache → runtime tree. A missing wrapper directory is reported
+  and falls back to direct execution; it is never `tool_missing`.
+- **`mcp-memory.py`** finds `experience_search.py` in the runtime tree when it runs from the
+  plugin cache, and exits with the paths it tried instead of a `FileNotFoundError`.
+- **MCP registration names the right file.** Agents, the infrastructure skill, every
+  `mcp-*.json` comment and `docs/Infrastructure_Setup_Flow.md` now say `.mcp.json` or
+  `claude mcp add`; Claude Code does not read MCP servers from `.claude/settings.json`.
+- **Execute bits.** Nine wrappers and the three MCP server scripts were committed without the
+  execute bit, and `mcp-adapter.py` runs a wrapper directly, so their MCP servers failed with
+  "permission denied" from a fresh clone. Fixed in git, and the installers and runtime install
+  set the bit regardless of the source.
+
+#### Added
+
+- **Installer end-to-end tests** (`tests/test_installers.py`): `install.sh --ide all` and
+  `node bin/install.mjs --ide all` against a temporary HOME, asserting every agent, skill,
+  wrapper, MCP server and config landed (executable, no bytecode), the runtime configs point at
+  files that exist, and `mcp-memory.py` answers `tools/list` from the plugin cache. Run in CI's
+  existing pytest job.
+- **docs/INSTALL.md** "Wrappers, MCP servers and analysis tools": the runtime tree, the one
+  command to install it after a marketplace install, and registering a server with
+  `claude mcp add-json`.
+
 ### issue #162: installer, memory-tool and docs fixes
 
 #### Fixed

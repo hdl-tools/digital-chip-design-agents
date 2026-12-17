@@ -364,8 +364,12 @@ Agents must launch them via Bash and read the output files directly.
 3. **Wrapper script** — if MCP is not configured; wrapper emits compact JSON
 4. **Direct execution** — last resort; raw logs consume significant context
 
-Domain agents must check whether the relevant MCP server is active in `.claude/settings.json`
-before falling back to the wrapper or direct execution.
+Domain agents must check whether the relevant MCP server is connected — registered in the
+project's `.mcp.json` or with `claude mcp add`; Claude Code does not read MCP servers from
+`.claude/settings.json` — before falling back to the wrapper or direct execution. Wrappers are
+found with the agent's "Wrapper and MCP Location" lookup: a checkout, then the Claude Code plugin
+cache, then the runtime tree every installer writes to
+`<data>/chip-design-agents/digital/runtime`.
 
 ---
 
@@ -1064,7 +1068,10 @@ Still generate the modulefile block in every case, and emit a WARN in the stage 
 ## Stage: wrapper_deployment
 
 ### Domain Rules
-1. Deploy all 25 wrapper scripts to `plugins/infrastructure/tools/`
+1. Deploy all 25 wrapper scripts in the resolved tools directory (`plugins/infrastructure/tools/`
+   in a checkout; otherwise the plugin cache copy, then the installer's runtime tree — the
+   agent's "Wrapper and MCP Location" lookup). Outside a checkout, deploy in place there; never
+   copy wrappers into the user's design project
 2. Run `chmod +x` on every wrapper; if permission denied: FAIL and escalate with
    `sudo chmod +x` instructions
 3. Every wrapper must emit JSON conforming to the schema below regardless of exit code
@@ -1149,13 +1156,18 @@ wrapper itself produced no result.
 3. Session configs use `mcp-session-adapter.py` with `--tool openroad` or `--tool opensta`.
    `mcp-memory.json` runs `mcp-memory.py` directly, with no `--wrapper` or `--tool`
 4. Resolve the absolute adapter, wrapper and `mcp-memory.py` paths at runtime using `realpath`
-   or `pwd` — never leave the placeholder `/absolute/path/to/` in the emitted snippets. No
-   installer does this: `install.sh`, `install.ps1` and `bin/install.mjs` never touch the MCP
-   configs
-5. Print each snippet with explicit instruction:
-   "Paste the `mcpServers` block into your `.claude/settings.json`"
-6. Write the snippet files to `plugins/infrastructure/mcp/`
-7. Do not modify `.claude/settings.json` automatically — user must do this manually
+   or `pwd` — never leave the placeholder `/absolute/path/to/` in the emitted snippets. The
+   installers fill it in only in their runtime-tree copy
+   (`<data>/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/`, pointing at that
+   tree); the checkout's files keep the placeholder
+5. Print each snippet with explicit instruction: "Register this server with Claude Code: merge
+   the `mcpServers` block into the project's `.mcp.json`, or run
+   `claude mcp add-json <name> '<server object>'`". Claude Code reads MCP servers from
+   `.mcp.json` (project scope) or the entries `claude mcp add` writes — never from
+   `.claude/settings.json`, so a server pasted there never starts
+6. Write the snippet files to `plugins/infrastructure/mcp/` in a checkout; outside one, print
+   them only
+7. Do not modify `.mcp.json` or run `claude mcp add` automatically — the user registers servers
 
 ### MCP Config Templates
 The `command` is always `python3`, and the first argument is the MCP server script — never a
