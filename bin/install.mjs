@@ -30,7 +30,7 @@ import {
   cpSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join, dirname, resolve, sep } from "node:path";
+import { basename, join, dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
@@ -253,14 +253,20 @@ function installCopilot(targetDir) {
   );
 
   const skills = listSkills(PACKAGE_ROOT);
+  const perPlugin = {};
+  for (const { domain } of skills) perPlugin[domain] = (perPlugin[domain] ?? 0) + 1;
   for (const { path, domain } of skills) {
     const applyto = applyMap[domain] ?? "**/*";
     const body = stripFrontmatter(readFileSync(path, "utf8"));
+    // One file per skill: a plugin with several skills (infrastructure) would otherwise
+    // write them all to <domain>.instructions.md and keep only the last.
+    const skill = basename(dirname(path));
+    const name = skill === domain || perPlugin[domain] === 1 ? domain : skill;
     writeFileSync(
-      join(ghDir, `${domain}.instructions.md`),
+      join(ghDir, `${name}.instructions.md`),
       `---\napplyTo: "${applyto}"\n---\n\n${body}\n`
     );
-    console.log(`  [OK] .github/instructions/${domain}.instructions.md`);
+    console.log(`  [OK] .github/instructions/${name}.instructions.md`);
   }
   console.log(`\nCopilot: ${skills.length} instruction files installed.`);
   console.log("Commit .github/ to share domain rules with your team.");
@@ -408,7 +414,25 @@ function installCodex(outPath) {
   }
 
   mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, lines.join("\n") + "\n");
+  // Codex reads one AGENTS.md (global: $CODEX_HOME/AGENTS.md), which may hold the user's
+  // own instructions. Write ours between markers and leave everything else in place.
+  const BEGIN = "<!-- BEGIN digital-chip-design-agents -->";
+  const END = "<!-- END digital-chip-design-agents -->";
+  const block = `${BEGIN}\n${lines.join("\n")}\n${END}\n`;
+  const existing = existsSync(outPath) ? readFileSync(outPath, "utf8") : "";
+  let merged;
+  if (existing.includes(BEGIN) && existing.includes(END)) {
+    const start = existing.indexOf(BEGIN);
+    const stop = existing.indexOf(END, start) + END.length;
+    merged = existing.slice(0, start) + block.replace(/\n+$/, "") + existing.slice(stop);
+  } else if (existing.trimStart().startsWith("# Digital Chip Design Agents")) {
+    merged = block; // a whole file written by an earlier installer
+  } else if (existing.trim()) {
+    merged = existing.replace(/\n+$/, "") + "\n\n" + block;
+  } else {
+    merged = block;
+  }
+  writeFileSync(outPath, merged);
   console.log(`  [OK] ${outPath}`);
   console.log(`  (${skills.length} domains inlined)`);
 }
@@ -435,7 +459,7 @@ function runInstall(id, { global, claudeRequired }) {
       );
     case "codex":
       return installCodex(
-        global ? join(homedir(), ".codex", "instructions.md") : join(process.cwd(), "AGENTS.md")
+        global ? join(process.env.CODEX_HOME || join(homedir(), ".codex"), "AGENTS.md") : join(process.cwd(), "AGENTS.md")
       );
   }
 }
