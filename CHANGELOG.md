@@ -1,6 +1,34 @@
 # Changelog
 
-## [Unreleased]
+## [1.10.0] — 2026-12-17
+
+Closed-loop architecture refinement, commercial sign-off flows, and the fixes from an
+independent review of the suite (#154–#162). Highlights:
+
+- **Architecture refinement, end to end.** Synthesis, PD or STA can send architecture back to
+  refine its candidate (#35). The pipeline orchestrator dispatches the refinement, marks the
+  sign-offs it obsoletes as stale (#135), and after your approval replays the stale domains
+  one at a time, resumable across interruptions, checking that the original constraint closed
+  (#150). The replay chain's counter, resume and divergence paths were fixed in #154.
+- **Commercial RTL→GDS.** PD gains `extraction` and `ir_em` stages, plus PD and sign-off
+  wrappers, a fair three-flow comparison and measured Tool Notes from Sky130 runs. SpyGlass
+  and Tessent runs must prove they ran. Verification can port an existing testbench to
+  VCS or Xcelium.
+- **A 12th failure class, `tool_missing`.** A tool that is not installed, not on PATH, not
+  licensed or too old now always escalates; it is never retried or looped back (#152).
+- **Sign-off correctness.**
+  - Timing sign-off checks TNS and hold and runs electrical checks (#158).
+  - Equivalence checking counts every verdict, including a post-route LEC (#157).
+  - DFT inserts BIST and JTAG before scan and ATPG (#159).
+  - Verification triages regression failures and closes its coverage routes; formal routes
+    counterexamples to RTL or to its environment (#160).
+- **State and references.** Each orchestrator writes only its own part of
+  `design_state.json` (#155). Agents and skills name each other by plugin name (#156).
+- **Install and runtime.**
+  - The memory root resolves in any consumer project, for every IDE (#136).
+  - Wrappers, MCP servers and the analysis tools work outside a checkout (#161).
+  - Installer, memory-tool and docs fixes (#162).
+- **Docs.** README diagrams, and a docs pass after #154–#162.
 
 ### Docs: diagrams and a documentation pass after #154–#162
 
