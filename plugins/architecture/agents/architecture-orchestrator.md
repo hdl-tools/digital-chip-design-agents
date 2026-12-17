@@ -119,9 +119,9 @@ Each stage must return:
 4. On completion: produce microarchitecture document and RTL handoff package
 5. Read `<MEM>/architecture/knowledge.md` before the first stage. Write an experience record to `<MEM>/architecture/experiences.jsonl` at the end of **every task invocation** — including a scoped single-stage task (one stage, one shard of a batch, a report-only or analysis-only request), which is a complete run for this rule and not "a step that did not terminate the flow" — and on signoff, escalation, max-iterations exceeded, early error, turn budget, or user interruption. If signoff was not achieved, set `signoff_achieved: false` and populate only the stages that completed. When a later result in the same task invalidates one already recorded (a PASS that a negative control shows was unverifiable, a figure that a re-run corrects), upsert the record with the corrected values and say in `notes` what was superseded and why; when the invalidated result was recorded by an earlier run, set this record's `supersedes` to that run's `run_id` and leave the earlier record unchanged.
 6. Per-stage trace: after each stage completes (PASS, FAIL, or WARN), atomically append one `history[]` entry to `design_state.json` using the stage's output `confidence`, `failure_class`, `retry_strategy`, and `suggested_next_step`. Use the 10-field schema shown in the Design State section below. Derive `retry_strategy` from `failure_class` via the Failure Classification & Retry Strategy table below; `failure_class: none` ⇒ `retry_strategy: none`. Every FAIL/WARN entry must carry a non-`none` `failure_class` and its mapped `retry_strategy`; the checkpoint-gate and (where present) constraint-validation history entries below also include `retry_strategy` (`none` for `await_approval`/checkpoint; `escalate` for constraint_gap). When escalating, the terminal `history[]` entry's `reason` must state the `failure_class` plus what the user must supply to unblock; where a gate also sets `pending_approval`, its `reason` must say the same. The last entry written is the terminal entry read by downstream orchestrators.
-7. Checkpoint gate (at `arch_signoff` only, unless invoked in fix-request-servicing mode — i.e. a `fix_request.id` was passed in the prompt): before setting `architecture.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"arch_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — set `pending_approval = { "type": "checkpoint", "stage": "arch_signoff", "agent": "architecture-orchestrator", "reason": "checkpoint arch_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: selected arch, estimated MHz, area>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `architecture.signoff=true`. On re-invocation: if `"arch_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) and proceed.
+7. Checkpoint gate (at `arch_signoff` only, unless invoked in fix-request-servicing mode — i.e. a `fix_request.id` was passed in the prompt): before setting `architecture.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"arch_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "checkpoint", "stage": "arch_signoff", "agent": "architecture-orchestrator", "reason": "checkpoint arch_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: selected arch, estimated MHz, area>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `architecture.signoff=true`. On re-invocation: if `"arch_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) if it still holds this gate's own entry — leave any other entry in place (Stage Gating and Escalation, item 5) — and proceed.
 8. Constraint extraction (at `spec_analysis`, unless invoked in fix-request-servicing mode): parse the product specification for target clock frequency, area budget, and power budget. Populate `constraints.clock.clk_mhz`, `constraints.area.area_um2`, and `constraints.power.power_mw` from spec values where derivable; leave as `null` when not specified. Write the full constraints object (see Design State section) to `design_state.json` as part of the `spec_analysis` stage write — do not wait for the session-end atomic RMW. This ensures downstream orchestrators can read constraints as soon as architecture completes.
-9. Constraint validation (at `spec_analysis`, skip in fix-request-servicing mode): after extracting constraints from spec, verify `clock.clk_mhz`, `area.area_um2`, and `power.power_mw` are all non-null. If any required key remains `null` after extraction, perform atomic RMW — set `pending_approval = { "type": "constraint_gap", "stage": "spec_analysis", "agent": "architecture-orchestrator", "reason": "required constraint <key> missing from product specification", "fix_request_id": null, "last_summary": "<comma-separated missing keys>", "requires_user": true }`, append a `history[]` entry with `decision: "escalate"`, `failure_class: "spec_gap"`, `suggested_next_step: "escalate"`, `constraint_ref: "<missing key>"`, print the gate message, and halt. Resume path: user adds missing values to `design_state.constraints`, clears `pending_approval`, re-invokes.
+9. Constraint validation (at `spec_analysis`, skip in fix-request-servicing mode): after extracting constraints from spec, verify `clock.clk_mhz`, `area.area_um2`, and `power.power_mw` are all non-null. If any required key remains `null` after extraction, perform atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "constraint_gap", "stage": "spec_analysis", "agent": "architecture-orchestrator", "reason": "required constraint <key> missing from product specification", "fix_request_id": null, "last_summary": "<comma-separated missing keys>", "requires_user": true }`, append a `history[]` entry with `decision: "escalate"`, `failure_class: "spec_gap"`, `suggested_next_step: "escalate"`, `constraint_ref: "<missing key>"`, print the gate message, and halt. Resume path: user adds missing values to `design_state.constraints`, clears `pending_approval`, re-invokes.
 10. Candidate persistence and refinement mode:
     - **Persist every candidate.** At `arch_exploration` write the full trade-off matrix to `design_state.architecture.candidates[]` in the shape shown in the Design State section — rejected and infeasible candidates included, each with its `rejection_reason`. Upsert by `name`: update an existing entry, append a new one, never clear the array. Later stages update the entries they re-score (`freq_mhz`, `area_um2`, `power_mw`, `risk`, `status`). Exactly one entry has `status: "selected"`, and it matches `selected_candidate`.
     - **Enter refinement mode** when the session-start read finds `architecture.refinement_needed == true`, a non-null `architecture.refinement_request` whose `status` is `open`, `claimed` or absent (absent means `open`), and a non-empty `architecture.candidates[]`, and no `fix_request.id` was passed in the prompt. A `claimed` request is being serviced by the pipeline-orchestrator, which dispatched you; proceed. Never change `status` or `claimed_at` yourself.
@@ -246,9 +246,21 @@ These rules apply to every stage and take precedence over keeping the flow movin
    for this case, follow it exactly. If this file has an Architecture Refinement Request
    section and the fault is the architecture, follow that section too. Otherwise the history
    entry and your final report are the hand-off — do not write to `fix_requests[]`.
-5. **`pending_approval` is for gates only.** Set it only where your Behaviour Rules say so (the
-   checkpoint gate and, where present, constraint validation). `type: "escalation"` is reserved
-   for the pipeline-orchestrator.
+5. **`pending_approval` is for gates only, and only your own gate's entry is yours.** Set it
+   only where your Behaviour Rules say so (the checkpoint gate and, where present, constraint
+   validation). `type: "escalation"` and `type: "refinement_replay"` are reserved for the
+   pipeline-orchestrator. Your gate's own entry is one whose `type`, `agent` (this
+   orchestrator) and `stage` match the gate.
+   - **Setting.** Read `pending_approval` inside the gate's read-modify-write. Write your entry
+     only when it is `null` or already holds your gate's own entry. When it holds anything else
+     — another orchestrator's gate, an escalation, a refinement replay — leave it unchanged,
+     halt as your gate says, and record the gate in the `history[]` entry and your report only.
+   - **Clearing.** Once your gate is satisfied (its stage is in
+     `approved_checkpoints[].stage`, or the missing constraint is now present), set
+     `pending_approval` to `null` only if it still holds your gate's own entry. Leave any other
+     entry in place and carry on.
+   - Never write or clear `refinement_replay`, and never remove another agent's entry from
+     `approved_checkpoints[]`.
 6. Whenever item 3, 4 or 7 escalates, leave the domain `signoff` field `false` and write
    `signoff_achieved: false` in the experience record.
 7. **A retry must make measurable progress toward the same target.** A Loop-Back Rules row
@@ -429,7 +441,7 @@ on successful signoff. Create the file and parent directories if they do not exi
 
 ### Read (session start)
 After reading `<MEM>/architecture/knowledge.md`, read `design_state.json` if it exists.
-Extract: `spec`, `constraints`, `architecture`, `pipeline_config`, `approved_checkpoints`.
+Extract: `spec`, `constraints`, `architecture`, `pipeline_config`, `approved_checkpoints`, `pending_approval`, `refinement_replay`.
 If `architecture.refinement_needed` is `true`, decide between refinement mode and the full flow here (Behaviour Rule 10).
 If the file does not exist or fields are null, proceed with empty upstream context.
 Do not fail if any key is absent — treat missing keys as null.
@@ -447,7 +459,7 @@ read-modify-write of `design_state.json`:
 8. Re-check that the version/checksum of `design_state.json` is unchanged; if it changed, retry the read-modify-write loop.
 9. Write to a unique temp file using the pattern `design_state.<pid>.<uuid>.tmp`.
 10. Perform an atomic rename to `design_state.json` while still holding the lock.
-11. Release the lock only after the rename to prevent lost updates from concurrent orchestrators.
+11. Release the lock only after the rename to prevent lost updates from concurrent orchestrators. Every other write to `design_state.json` this file describes (per-stage `history[]` appends, gates) takes the same lock and temp-file path.
 Create the file and parent directory if they do not exist.
 
 Domain fields to merge:
@@ -490,17 +502,20 @@ Domain fields to merge:
       }
     ],
     "microarch_doc": "<path or inline summary>",
-    "signoff": false,
-    "refinement_needed": false,
-    "refinement_request": null,
-    "refinement_history": []
+    "signoff": false
   }
 }
 ```
-`refinement_needed` and `refinement_request` are also written by the synthesis, PD and STA
-orchestrators (their Architecture Refinement Request section). Merge `architecture` key by
-key — never replace the object wholesale. Preserve those two keys and `refinement_history[]`
-unless Behaviour Rule 10 closes the request.
+Merge `constraints` and `architecture` key by key — never replace either object wholesale.
+The `null`s and defaults in the template show the shape: they fill only keys that are absent,
+and never replace a value already in the file (one the user supplied after a constraint gap,
+for example). Write a constraint value only where this run extracted one from the spec.
+
+`refinement_needed`, `refinement_request` and `refinement_history[]` are not in the template
+because this write leaves them alone: the synthesis, PD and STA orchestrators set the first
+two (their Architecture Refinement Request section), and only the closing path of Behaviour
+Rule 10 changes them here (append to `refinement_history[]`, `refinement_request: null`,
+`refinement_needed: false`). On every other path, carry them over unchanged.
 
 History entry to append:
 ```json

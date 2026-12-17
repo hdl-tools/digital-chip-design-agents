@@ -107,7 +107,7 @@ Each stage must return:
 4. Output: DFT netlist, .scandef, ATPG patterns, BSDL file
 5. Read `<MEM>/dft/knowledge.md` before the first stage. Write an experience record to `<MEM>/dft/experiences.jsonl` at the end of **every task invocation** — including a scoped single-stage task (one stage, one shard of a batch, a report-only or analysis-only request), which is a complete run for this rule and not "a step that did not terminate the flow" — and on signoff, escalation, max-iterations exceeded, early error, turn budget, or user interruption. If signoff was not achieved, set `signoff_achieved: false` and populate only the stages that completed. When a later result in the same task invalidates one already recorded (a PASS that a negative control shows was unverifiable, a figure that a re-run corrects), upsert the record with the corrected values and say in `notes` what was superseded and why; when the invalidated result was recorded by an earlier run, set this record's `supersedes` to that run's `run_id` and leave the earlier record unchanged.
 6. Per-stage trace: after each stage completes (PASS, FAIL, or WARN), atomically append one `history[]` entry to `design_state.json` using the stage's output `confidence`, `failure_class`, `retry_strategy`, and `suggested_next_step`. Use the 10-field schema shown in the Design State section below. Derive `retry_strategy` from `failure_class` via the Failure Classification & Retry Strategy table below; `failure_class: none` ⇒ `retry_strategy: none`. Every FAIL/WARN entry must carry a non-`none` `failure_class` and its mapped `retry_strategy`; the checkpoint-gate and (where present) constraint-validation history entries below also include `retry_strategy` (`none` for `await_approval`/checkpoint; `escalate` for constraint_gap). When escalating, the terminal `history[]` entry's `reason` must state the `failure_class` plus what the user must supply to unblock; where a gate also sets `pending_approval`, its `reason` must say the same. The last entry written is the terminal entry read by downstream orchestrators.
-7. Checkpoint gate (at `dft_signoff` only): before setting `dft.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"dft_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — set `pending_approval = { "type": "checkpoint", "stage": "dft_signoff", "agent": "dft-orchestrator", "reason": "checkpoint dft_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: SAF coverage, BIST pass status>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `dft.signoff=true`. On re-invocation: if `"dft_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) and proceed.
+7. Checkpoint gate (at `dft_signoff` only): before setting `dft.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"dft_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "checkpoint", "stage": "dft_signoff", "agent": "dft-orchestrator", "reason": "checkpoint dft_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: SAF coverage, BIST pass status>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `dft.signoff=true`. On re-invocation: if `"dft_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) if it still holds this gate's own entry — leave any other entry in place (Stage Gating and Escalation, item 5) — and proceed.
 8. Constraint validation (at `dft_architecture`, skip in fix-request-servicing mode): read `design_state.constraints`. No required keys for this domain — all fault-coverage targets have schema defaults (`dft.*`). For absent keys, use schema defaults and include a fallback note in the stage `reason`. Tag `constraint_ref` in history entries when evaluating fault-coverage QoR (e.g. `"dft.saf_coverage_pct"`, `"dft.mbist_coverage_pct"`).
 9. Scan-readiness: run the skill's scan-readiness audit at `dft_architecture` and classify every Scan DRC error by owner at `scan_insertion`. A finding that needs an RTL change is an upstream fault (Stage Gating and Escalation, item 4): escalate on the matching Loop-Back Rules row without spending insertion iterations, and do not edit the RTL yourself. Never clear a Scan DRC error by excluding flops from scan, or raise coverage by reclassifying faults, without a recorded justification.
 10. A DFT check passes only once it has been shown able to fail. Good-machine pattern simulation needs the broken-scan-link negative control (skill `atpg` rules 6–8), and an MBIST result needs per-fault-class detection against an independent golden model on the full address space (skill `bist_insertion` rules 6–7). Without them, report the gate as unverified, not PASS. For a Tessent run, follow the skill's Tool Notes: Siemens Tessent section.
@@ -229,9 +229,21 @@ These rules apply to every stage and take precedence over keeping the flow movin
    for this case, follow it exactly. If this file has an Architecture Refinement Request
    section and the fault is the architecture, follow that section too. Otherwise the history
    entry and your final report are the hand-off — do not write to `fix_requests[]`.
-5. **`pending_approval` is for gates only.** Set it only where your Behaviour Rules say so (the
-   checkpoint gate and, where present, constraint validation). `type: "escalation"` is reserved
-   for the pipeline-orchestrator.
+5. **`pending_approval` is for gates only, and only your own gate's entry is yours.** Set it
+   only where your Behaviour Rules say so (the checkpoint gate and, where present, constraint
+   validation). `type: "escalation"` and `type: "refinement_replay"` are reserved for the
+   pipeline-orchestrator. Your gate's own entry is one whose `type`, `agent` (this
+   orchestrator) and `stage` match the gate.
+   - **Setting.** Read `pending_approval` inside the gate's read-modify-write. Write your entry
+     only when it is `null` or already holds your gate's own entry. When it holds anything else
+     — another orchestrator's gate, an escalation, a refinement replay — leave it unchanged,
+     halt as your gate says, and record the gate in the `history[]` entry and your report only.
+   - **Clearing.** Once your gate is satisfied (its stage is in
+     `approved_checkpoints[].stage`, or the missing constraint is now present), set
+     `pending_approval` to `null` only if it still holds your gate's own entry. Leave any other
+     entry in place and carry on.
+   - Never write or clear `refinement_replay`, and never remove another agent's entry from
+     `approved_checkpoints[]`.
 6. Whenever item 3, 4 or 7 escalates, leave the domain `signoff` field `false` and write
    `signoff_achieved: false` in the experience record.
 7. **A retry must make measurable progress toward the same target.** A Loop-Back Rules row
@@ -277,7 +289,11 @@ those results were produced against the previous microarchitecture.
    domain against the refined architecture: say so in your report. Clear it (set it to
    `null`) in the same atomic write that sets your `signoff` to `true`, and only then; on any
    other termination path leave it as it is. Never set or clear another domain's
-   `stale_reason`.
+   `stale_reason`. `verification_status` is shared by the verification and formal
+   orchestrators: whichever of them sets its own flag (`signoff` and `sim_signoff`, or
+   `formal_signoff`) to `true` clears `verification_status.stale_reason` in that same write
+   only if every sign-off flag present under `verification_status` is then `true`; otherwise
+   it leaves `stale_reason` for the other one to clear.
 3. **The replay approval is the user's.** While `pending_approval.type` is
    `"refinement_replay"`, never overwrite or clear it: the user approves it (and the
    pipeline-orchestrator then clears it to start the replay chain) or clears it after
@@ -436,7 +452,7 @@ Create the file and parent directories if they do not exist.
 
 ### Read (session start)
 After reading `<MEM>/dft/knowledge.md`, read `design_state.json` if it exists.
-Extract: `rtl`, `synthesis`, `constraints`, `pipeline_config`, `approved_checkpoints`.
+Extract: `rtl`, `synthesis`, `constraints`, `pipeline_config`, `approved_checkpoints`, `dft` (your own domain state), `pending_approval`, `refinement_replay`.
 If the file does not exist or fields are null, proceed with empty upstream context.
 Do not fail if any key is absent — treat missing keys as null.
 
@@ -449,7 +465,7 @@ read-modify-write of `design_state.json`:
 4. Upgrade `format_version` to `"1.5"` if absent or currently `"1.0"`, `"1.1"`, `"1.2"`, `"1.3"`, or `"1.4"`; preserve any higher version without downgrade.
 5. Merge your domain fields (below) into the top-level object.
 6. Confirm the terminal `history[]` entry for the final stage was written by the per-stage trace (Behaviour Rule 6); if not yet written (abrupt termination), append it now.
-7. Write to `design_state.tmp`, then rename to `design_state.json`.
+7. Write to a unique temp file (`design_state.<pid>.<uuid>.tmp`), then rename it to `design_state.json`. Hold an exclusive lock (e.g. flock on `design_state.json.lock`) from the read in step 1 until this rename completes, so that concurrent orchestrators cannot lose each other's updates. Every other write to `design_state.json` this file describes (per-stage `history[]` appends, gates) takes the same lock and temp-file path.
 Create the file and parent directory if they do not exist.
 
 Domain fields to merge:
