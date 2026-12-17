@@ -16,7 +16,7 @@ model: sonnet
 effort: high
 maxTurns: 80
 skills:
-  - digital-chip-design-agents:pipeline-orchestration
+  - chip-design-meta:pipeline-orchestration
 ---
 
 You are the Pipeline Orchestrator for the chip design meta-domain.

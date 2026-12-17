@@ -43,6 +43,24 @@ Several orchestrators could overwrite or erase state another one owned. Approval
 - New contract tests: one stage name per checkpoint gate, conditional set and clear, the read
   list, the shared `stale_reason` rule, the locked write protocol, `constraint_ref` never a
   fix id, the single divergence write, and memory-IP's dispatched-only claim.
+### issue #156: agents and skills reference each other by plugin name
+
+#### Fixed
+
+- All 16 orchestrators preloaded their skill as `digital-chip-design-agents:<skill>` and all 16
+  skills told the model to spawn `digital-chip-design-agents:<agent>`. That is the marketplace
+  name; Claude Code namespaces plugin components by the plugin's `plugin.json` name
+  (`<plugin>:<name>`), and skips a `skills:` entry that does not resolve with only a debug-log
+  warning. The 32 references now use the plugin name (e.g. `chip-design-rtl:rtl-design`,
+  `chip-design-rtl:rtl-design-orchestrator`), as the pipeline-orchestrator already did.
+- `CONTRIBUTING.md`'s new-orchestrator template uses the plugin name and explains the rule.
+
+#### Added
+
+- `test_namespaced_references_resolve`: every `<namespace>:<name>` reference in agents, skills
+  and docs must use a plugin name and name a component that plugin ships.
+- `test_agent_preloads_its_own_plugins_skill`: each orchestrator preloads a skill of its own
+  plugin.
 
 ### issue #152: a dedicated `tool_missing` failure class for a tool that is not there
 

@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 80
 skills:
-  - digital-chip-design-agents:compiler-toolchain
+  - chip-design-compiler:compiler-toolchain
 ---
 
 You are the Compiler Toolchain Orchestrator.

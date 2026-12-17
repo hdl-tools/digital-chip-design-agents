@@ -2598,3 +2598,50 @@ def test_memory_ip_claims_only_a_dispatched_fix_request():
     assert "created_by ∈ {dft-orchestrator" not in text, "dead auto-claim path is back"
     assert "Fix-request-servicing mode is user-initiated only" in text
     assert "Never claim an entry by scanning `fix_requests[]`" in text
+# ── issue #156: references are namespaced by plugin name, not marketplace name ──
+
+NAMESPACED_REF = re.compile(r"\b((?:digital-)?chip-design-[a-z-]+):([a-z][a-z0-9-]*)")
+
+
+def _plugin_components() -> tuple[str, dict[str, set[str]]]:
+    market = json.loads(_read(REPO_ROOT / ".claude-plugin" / "marketplace.json"))
+    components: dict[str, set[str]] = {}
+    for plugin_dir in sorted((REPO_ROOT / "plugins").iterdir()):
+        manifest = plugin_dir / ".claude-plugin" / "plugin.json"
+        if not manifest.exists():
+            continue
+        name = json.loads(_read(manifest))["name"]
+        names = {p.stem for p in (plugin_dir / "agents").glob("*.md")}
+        names |= {p.parent.name for p in (plugin_dir / "skills").glob("*/SKILL.md")}
+        components[name] = names
+    return market["name"], components
+
+
+def test_namespaced_references_resolve():
+    """Claude Code names a plugin component `<plugin>:<name>`. A reference under the
+    marketplace name, or to a component the plugin does not ship, resolves to nothing:
+    a `skills:` preload is skipped silently and a spawn names an agent that does not exist."""
+    marketplace, components = _plugin_components()
+    files = AGENT_FILES + SKILL_FILES + [REPO_ROOT / "CONTRIBUTING.md", REPO_ROOT / "README.md",
+                                         SHARED_SECTIONS] + sorted((REPO_ROOT / "docs").glob("*.md"))
+    bad = []
+    for path in files:
+        for line_no, line in enumerate(_read(path).splitlines(), 1):
+            for ns, name in NAMESPACED_REF.findall(line):
+                if ns == marketplace:
+                    bad.append(f"{_rel(path)}:{line_no}: {ns}:{name} uses the marketplace name")
+                elif ns in components and name not in components[ns] and "<" not in line:
+                    bad.append(f"{_rel(path)}:{line_no}: {ns}:{name} is not shipped by {ns}")
+    assert not bad, "\n".join(bad)
+
+
+@pytest.mark.parametrize("path", AGENT_FILES, ids=_rel)
+def test_agent_preloads_its_own_plugins_skill(path):
+    _, components = _plugin_components()
+    plugin = json.loads(_read(path.parents[1] / ".claude-plugin" / "plugin.json"))["name"]
+    front = _read(path).split("---", 2)[1]
+    skills = re.findall(r"^\s+-\s+(\S+)$", front.split("skills:", 1)[1], re.M) if "skills:" in front else []
+    assert skills, f"{_rel(path)} preloads no skill"
+    for ref in skills:
+        ns, _, name = ref.partition(":")
+        assert ns == plugin and name in components[plugin], f"{_rel(path)}: {ref}"

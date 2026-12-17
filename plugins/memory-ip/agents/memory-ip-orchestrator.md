@@ -11,7 +11,7 @@ model: sonnet
 effort: high
 maxTurns: 60
 skills:
-  - digital-chip-design-agents:memory-ip-design
+  - chip-design-memory-ip:memory-ip-design
 ---
 
 You are the Memory IP Orchestrator for embedded memory design in digital chips.
