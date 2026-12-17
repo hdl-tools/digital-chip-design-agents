@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Plugin versions follow the release, so marketplace installs see updates
+
+- All 16 `plugin.json` files move to 1.10.0. They still read 1.2.2 to 1.5.0 on master after
+  the 1.10.0 release, because `release.yml` stamped the tag only into the npm package and the
+  release archive. Claude Code compares these versions to offer an update, so marketplace
+  installs would not have been offered 1.10.0.
+- New `tools/set_version.py`: `X.Y.Z` sets `package.json`, `marketplace.json` and every
+  `plugin.json` (only the version value changes); `--check` fails if any differs from
+  `package.json`. CI runs `--check`; the release workflow refuses a tag that does not match
+  `package.json`.
+- Plugins now share one version. `CONTRIBUTING.md` documents the release step.
+
 ## [1.10.0] — 2026-12-17
 
 Closed-loop architecture refinement, commercial sign-off flows, and the fixes from an

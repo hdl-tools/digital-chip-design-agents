@@ -134,6 +134,18 @@ python3 -m pytest tests/ -q
 - `MINOR` (x.1.0) — new skill or orchestrator domain added
 - `MAJOR` (2.0.0) — breaking change to frontmatter schema or stage interface
 
+All 16 plugins share one version, the release version in `package.json`. Feature and fix PRs
+leave every version alone; only the release PR changes them, with one command:
+
+```bash
+python3 tools/set_version.py 1.11.0   # package.json, marketplace.json and all 16 plugin.json
+```
+
+Claude Code offers an installed plugin an update only when its `plugin.json` version changes,
+so the versions must be on master, not only in the published package. CI runs
+`python3 tools/set_version.py --check`, and the release workflow refuses a tag that does not
+match `package.json`. After the release PR merges, tag its merge commit `vX.Y.Z` and push the tag.
+
 ## Shared metadata in plugin.json
 
 Each `plugins/<domain>/.claude-plugin/plugin.json` repeats the same `author`,

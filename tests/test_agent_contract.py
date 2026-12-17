@@ -2993,3 +2993,51 @@ def test_pipeline_doc_stage_table_matches_agents():
     missing = [_rel(a) for a in domain_agents if _stage_line(a) not in rows]
     assert not missing, f"docs/PIPELINE.md stage table is out of date for: {missing}"
     assert len(rows) == len(domain_agents), "docs/PIPELINE.md lists a stage sequence no agent has"
+
+
+# Claude Code offers a plugin update only when its plugin.json version changes. The release
+# workflow once stamped the tag into plugin.json only inside the npm package and the release
+# archive, so marketplace installs read 1.2.2 / 1.4.0 / ... from master long after 1.10.0.
+SET_VERSION = REPO_ROOT / "tools" / "set_version.py"
+
+
+def test_every_manifest_carries_the_package_version():
+    result = subprocess.run(
+        [sys.executable, str(SET_VERSION), "--check"], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    package = json.loads((REPO_ROOT / "package.json").read_text())["version"]
+    plugins = sorted(REPO_ROOT.glob("plugins/*/.claude-plugin/plugin.json"))
+    assert len(plugins) == 16
+    assert {json.loads(p.read_text())["version"] for p in plugins} == {package}
+
+
+def test_set_version_rewrites_only_the_version(tmp_path):
+    repo = tmp_path / "repo"
+    shutil.copytree(REPO_ROOT / ".claude-plugin", repo / ".claude-plugin")
+    shutil.copy(REPO_ROOT / "package.json", repo / "package.json")
+    for manifest in REPO_ROOT.glob("plugins/*/.claude-plugin/plugin.json"):
+        dest = repo / manifest.relative_to(REPO_ROOT)
+        dest.parent.mkdir(parents=True)
+        shutil.copy(manifest, dest)
+    (repo / "tools").mkdir()
+    shutil.copy(SET_VERSION, repo / "tools" / "set_version.py")
+    before = {p: p.read_text() for p in repo.rglob("*.json")}
+
+    run = lambda *args: subprocess.run(
+        [sys.executable, str(repo / "tools" / "set_version.py"), *args], capture_output=True, text=True
+    )
+    assert run("9.8.7").returncode == 0
+    for path, old in before.items():
+        new = path.read_text()
+        assert json.loads(new).get("version", json.loads(new).get("metadata", {}).get("version")) == "9.8.7"
+        changed = [(a, b) for a, b in zip(old.splitlines(), new.splitlines()) if a != b]
+        assert len(changed) == 1 and '"version"' in changed[0][1], f"{path}: {changed}"
+    assert run("--check").returncode == 0
+    assert run("not-a-version").returncode == 2
+
+    (repo / "plugins" / "pd" / ".claude-plugin" / "plugin.json").write_text(
+        before[repo / "plugins" / "pd" / ".claude-plugin" / "plugin.json"]
+    )
+    drift = run("--check")
+    assert drift.returncode == 1 and "plugins/pd/.claude-plugin/plugin.json" in drift.stdout

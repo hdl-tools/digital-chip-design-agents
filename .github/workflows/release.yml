@@ -33,6 +33,20 @@ jobs:
         id: version
         run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
 
+      - name: Check the tag matches the repository version
+        # The release PR sets every manifest with tools/set_version.py, so the
+        # plugin.json versions Claude Code compares for updates are on master.
+        # A tag that disagrees with package.json would publish versions the
+        # repository does not carry.
+        run: |
+          REPO_VERSION=$(node -p "require('./package.json').version")
+          if [ "${VERSION#v}" != "$REPO_VERSION" ]; then
+            echo "::error::Tag $VERSION does not match package.json $REPO_VERSION. Run python3 tools/set_version.py ${VERSION#v} in the release PR."
+            exit 1
+          fi
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
+
       - name: Stamp version into plugin.json
         run: |
           python3 -c "
@@ -151,6 +165,20 @@ jobs:
       - name: Extract version
         id: version
         run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+
+      - name: Check the tag matches the repository version
+        # The release PR sets every manifest with tools/set_version.py, so the
+        # plugin.json versions Claude Code compares for updates are on master.
+        # A tag that disagrees with package.json would publish versions the
+        # repository does not carry.
+        run: |
+          REPO_VERSION=$(node -p "require('./package.json').version")
+          if [ "${VERSION#v}" != "$REPO_VERSION" ]; then
+            echo "::error::Tag $VERSION does not match package.json $REPO_VERSION. Run python3 tools/set_version.py ${VERSION#v} in the release PR."
+            exit 1
+          fi
+        env:
+          VERSION: ${{ steps.version.outputs.VERSION }}
 
       - name: Stamp tag version into package.json and manifests
         run: |
