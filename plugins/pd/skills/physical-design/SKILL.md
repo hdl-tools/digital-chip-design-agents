@@ -178,7 +178,9 @@ Resume from step: `openlane --from <step_name> <config.json>`
 6. Scan chains: re-order after placement for minimum wirelength
 
 ### QoR Metrics to Evaluate
-- Pre-CTS WNS: > −0.3 ns (early stage gate; sign-off target is `constraints.timing.wns_ns_target`, default: 0)
+- Pre-CTS WNS: ≥ −10 % of the clock period (−0.1 × 1000 / `constraints.clock.clk_mhz` ns: −0.1 ns at
+  1 GHz, −0.5 ns at 200 MHz). An early gate, scaled to the clock so it means the same at every
+  frequency; the sign-off target is `constraints.timing.wns_ns_target` (default: 0)
 - Cell density hotspots: flag if any region > 90%
 - Max utilisation per partition: `design_state.constraints.area.utilization_pct_max`% (default: 85%); flag if exceeded
 - Estimated routing congestion overflow: flag if > 1%
@@ -203,7 +205,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 ### QoR Metrics to Evaluate
 - Global skew per domain: flag if > 1.5× `design_state.constraints.timing.skew_ps_max` ps (default threshold: 150 ps)
 - Max insertion delay: flag if > `design_state.constraints.timing.insertion_delay_ps_max` ps (default: 500 ps)
-- Post-CTS WNS (setup): flag if < −0.2 ns
+- Post-CTS WNS (setup): flag if below −5 % of the clock period (−0.05 × 1000 / `constraints.clock.clk_mhz` ns)
 - Post-CTS hold slack: must be ≥ 0 before routing
 
 ### Output Required
@@ -287,8 +289,8 @@ Resume from step: `openlane --from <step_name> <config.json>`
 
 ### QoR Metrics to Evaluate
 - WNS: ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) all corners
-- TNS: = `design_state.constraints.timing.tns_ns_target` (default: 0) all corners
-- Hold slack: ≥ 0 after fixing
+- TNS: ≥ `design_state.constraints.timing.tns_ns_target` (default: 0) all corners
+- Hold WNS: ≥ `design_state.constraints.timing.hold_wns_ns_target` (default: 0) after fixing
 - ECO cell count: flag if > 2% of total cells
 
 ### Output Required
@@ -382,8 +384,13 @@ Resume from step: `openlane --from <step_name> <config.json>`
 | Check | Criterion |
 |-------|-----------|
 | Setup WNS | ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) all corners |
-| Setup TNS | = `design_state.constraints.timing.tns_ns_target` (default: 0) all corners |
-| Hold WNS | ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) all corners |
+| Setup TNS | ≥ `design_state.constraints.timing.tns_ns_target` (default: 0) all corners |
+| Hold WNS | ≥ `design_state.constraints.timing.hold_wns_ns_target` (default: 0) all corners |
+| Hold TNS | ≥ `design_state.constraints.timing.hold_tns_ns_target` (default: 0) all corners |
+| Max transition / capacitance / fanout | 0 violations (library limits, `constraints.timing.transition_ps_max` / `fanout_max`) |
+| Crosstalk | Timing with SI delta delay; 0 noise (glitch) violations |
+| Min pulse width / clock-gating / recovery-removal | 0 violations |
+| Test-mode timing | Scan shift and capture met (designs with DFT) |
 | DRC violations | = 0 |
 | LVS errors | = 0 |
 | Antenna violations | = 0 |
@@ -793,6 +800,8 @@ clock and corners.
 **Optional (schema defaults apply when absent):**
 - `constraints.timing.wns_ns_target` (default: 0) — WNS sign-off threshold
 - `constraints.timing.tns_ns_target` (default: 0) — TNS sign-off threshold
+- `constraints.timing.hold_wns_ns_target` (default: 0) — hold WNS sign-off threshold
+- `constraints.timing.hold_tns_ns_target` (default: 0) — hold TNS sign-off threshold
 - `constraints.timing.skew_ps_max` (default: 100) — CTS skew target
 - `constraints.timing.transition_ps_max` (default: 200) — clock transition limit
 - `constraints.timing.insertion_delay_ps_max` (default: 500) — max clock insertion delay

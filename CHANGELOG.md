@@ -20,6 +20,36 @@
   MBIST controllers and TAP/boundary-scan cells are, by decision.
 - **One compression rule.** Compression is decided at `dft_architecture` from the ATE budget
   (above 100K flip-flops when none is given), replacing the contradictory 1M / 100K thresholds.
+### issue #158: timing sign-off rules
+
+#### Fixed
+
+- **Multicycle hold companion.** The synthesis and STA skills prescribed `-hold 1` for every
+  `-setup N`; they now require `-hold N-1` on the same from/to points (`-start`/`-end` named on
+  both when the clocks differ in period). `-hold 1` is right only for N = 2.
+- **Hold targets.** New constraint keys `timing.hold_wns_ns_target` and
+  `timing.hold_tns_ns_target` (default 0) in the documented defaults and the architecture
+  template. STA and PD judge hold against them, not the setup `wns_ns_target`, and PD no
+  longer reads the undefined `hold_ps_target` (multiplied by 1000) and gains a hold-TNS
+  criterion. TNS criteria are now "≥ target" (TNS is a sum of negative slacks).
+- **Electrical and other checks gate sign-off** in STA and PD: max transition / capacitance /
+  fanout, crosstalk (SI delta delay; noise violations), min pulse width, clock-gating,
+  recovery/removal, and test-mode timing. A check the engine cannot run (OpenSTA has no SI) is
+  recorded `not checked`, never clean.
+- **False-path guidance.** No more false-pathing async reset release (timed by
+  recovery/removal) or CDC data: unrelated clocks go in `set_clock_groups -asynchronous`,
+  multi-bit crossings get `set_max_delay -datapath_only` or a bus-skew constraint.
+- **STA ECO loop.** STA hands its ECO list to PD, which implements it and re-extracts; STA
+  re-times on the post-ECO netlist and SPEF. A fix needing more logic depth (retime, pipeline
+  stage) is escalated upstream instead of listed as an ECO.
+- **Exception revocation** loops back to `constraint_validation`, not `path_analysis`.
+- **PD thresholds** scale with the clock period (pre-CTS WNS ≥ −10 %, post-CTS flag at −5 %)
+  instead of fixed −0.5 / −0.3 / −0.2 ns, and PD gains loop-backs for a CTS failure (hold < 0
+  before routing, skew/insertion above limit) and for placement congestion.
+
+#### Docs
+
+- `docs/STA_Flow.md` and `docs/Logic_Synthesis_Flow.md` carry the same corrections.
 ### issue #155: orchestrators keep to their own part of `design_state.json`
 
 Several orchestrators could overwrite or erase state another one owned. Approval scoping

@@ -65,8 +65,11 @@ Create and validate all SDC constraints before synthesis.
 3. set_clock_uncertainty: setup (pre-CTS) = skew + jitter (typ. 200–500ps)
 4. set_clock_latency: set if known from CTS estimates
 5. set_input_delay / set_output_delay: all primary IOs constrained
-6. set_false_path: multi-cycle paths, test modes, async resets
-7. set_multicycle_path: correctly constrained (both setup and hold)
+6. set_false_path: only paths with no functional timing requirement (static configuration,
+   test-only paths in the functional mode) — never async reset release (timed by
+   recovery/removal) or CDC data (set_clock_groups -asynchronous for unrelated clocks;
+   set_max_delay -datapath_only or bus skew for multi-bit crossings)
+7. set_multicycle_path: -setup N paired with -hold N-1 (-hold 1 only for N = 2)
 8. set_dont_touch: IPs, memory macros, hand-crafted cells
 9. set_max_fanout: per library recommendation (typ. 32)
 10. set_max_transition: per technology rule
