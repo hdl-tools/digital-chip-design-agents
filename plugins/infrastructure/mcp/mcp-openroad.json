@@ -1,5 +1,5 @@
 {
-  "_comment": "OpenROAD batch MCP server — for single-stage invocations. For ECO iteration queries on a loaded design use mcp-openroad-session.json instead.",
+  "_comment": "OpenROAD batch MCP server — for single-stage invocations. For ECO iteration queries on a loaded design use mcp-openroad-session.json instead. Register it with Claude Code in a project .mcp.json (merge this mcpServers block) or with `claude mcp add-json <name> '<server object>'`; Claude Code does not read MCP servers from .claude/settings.json. Replace /absolute/path/to with the directory that holds plugins/ (a checkout); the installer's runtime copy under <data>/chip-design-agents/digital/runtime has it filled in already.",
   "_setup": [
     "Two substitutions required before use:",
     "1. Replace the two '/absolute/path/to' strings in 'args' with the absolute path to this repo root (e.g. /home/user/digital-chip-design-agents).",

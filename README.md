@@ -96,7 +96,9 @@ with its `knowledge.md` files.
   every termination path (signoff, escalation, or abandon).
 
 Distil accumulated records back into `knowledge.md` with the `memory-keeper` skill, and track
-QoR metrics across runs with `tools/qor_trends.py`. See **[memory/README.md](memory/README.md)**
+QoR metrics across runs with `tools/qor_trends.py` (outside a checkout, the installers put it
+in `<data>/chip-design-agents/digital/runtime/tools/`; see
+[docs/INSTALL.md](docs/INSTALL.md#wrappers-mcp-servers-and-analysis-tools)). See **[memory/README.md](memory/README.md)**
 for the full schema, distilling workflow, and QoR trend examples.
 
 ---
