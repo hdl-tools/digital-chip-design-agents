@@ -2970,3 +2970,26 @@ def test_agent_preloads_its_own_plugins_skill(path):
     for ref in skills:
         ns, _, name = ref.partition(":")
         assert ns == plugin and name in components[plugin], f"{_rel(path)}: {ref}"
+
+
+# docs/PIPELINE.md lists every domain orchestrator's stage sequence in one table. It drifted
+# before (the PD example missed extraction and ir_em), so hold it to the agent files.
+PIPELINE_DOC = REPO_ROOT / "docs" / "PIPELINE.md"
+
+
+def _stage_line(agent: Path) -> str:
+    return _read(agent).split("## Stage Sequence", 1)[1].strip().splitlines()[0].strip()
+
+
+def test_pipeline_doc_stage_table_matches_agents():
+    rows = {
+        cells[2].strip()
+        for line in _read(PIPELINE_DOC).splitlines()
+        if line.startswith("| ") and "→" in line
+        for cells in [line.split("|")]
+    }
+    domain_agents = [a for a in AGENT_FILES if a.parent.parent.name != "meta"]
+    assert len(domain_agents) == 15
+    missing = [_rel(a) for a in domain_agents if _stage_line(a) not in rows]
+    assert not missing, f"docs/PIPELINE.md stage table is out of date for: {missing}"
+    assert len(rows) == len(domain_agents), "docs/PIPELINE.md lists a stage sequence no agent has"
