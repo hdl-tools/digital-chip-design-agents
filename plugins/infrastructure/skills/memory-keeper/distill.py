@@ -27,7 +27,7 @@ from pathlib import Path
 # Resolve the memory root via the shared single-source-of-truth resolver that
 # lives alongside this script, so writers and readers agree on the location.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from memory_root import resolve_memory_root  # noqa: E402
+from memory_root import mark_distilled, resolve_memory_root  # noqa: E402
 
 VALID_DOMAINS = [
     "architecture",
@@ -182,11 +182,23 @@ def main() -> None:
         metavar="PATH",
         help="Path to the memory/ directory (default: auto-detect from script location)",
     )
+    parser.add_argument(
+        "--mark-distilled",
+        action="store_true",
+        help="Record that knowledge.md now reflects every current record, which resets the "
+             "resolver's memory-keeper reminder for this domain; then exit",
+    )
     args = parser.parse_args()
 
     # Resolve memory root: --memory-root > $CHIP_DESIGN_MEMORY_ROOT > central
     # XDG default > in-repo seed (see memory_root.resolve_memory_root).
     memory_root = resolve_memory_root(args.memory_root)
+
+    if args.mark_distilled:
+        # Counted the way the resolver counts, so the reminder resets exactly.
+        n = mark_distilled(memory_root, args.domain)
+        print(json.dumps({"domain": args.domain, "marked_records": n}), flush=True)
+        return
 
     jsonl_path = memory_root / args.domain / "experiences.jsonl"
 

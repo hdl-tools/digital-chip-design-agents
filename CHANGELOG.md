@@ -2,6 +2,57 @@
 
 ## [Unreleased]
 
+### issue #136: the memory root resolves in a consumer project for every IDE, per-project memory is never orphaned silently, and memory-keeper is prompted
+
+#### Fixed
+
+- **The resolver is found in an installed copy, for every IDE.** All 16 orchestrators ran
+  `python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`, a path that exists only in a
+  checkout of this repository. In a consumer project the call failed, the output was discarded,
+  and agents guessed a path. The orchestrators' `## Memory` paragraph and the 14 domain skills'
+  Pre-run Context (all that Copilot, Gemini, Codex and OpenCode installs receive) now carry the
+  same lookup: the repo-relative path, then the newest `chip-design-infrastructure` copy in the
+  Claude Code plugin cache, then the copy the installers place in the data directory. It keeps
+  stderr, and says to STOP and report, naming the fix, when no resolver is found and
+  `$CHIP_DESIGN_MEMORY_ROOT` is unset, rather than guess.
+- **A per-project `memory/` from releases before 1.9 is no longer ignored silently.** When no
+  explicit root or `$CHIP_DESIGN_MEMORY_ROOT` is given and the working directory or git top level
+  holds a `memory/<domain>/experiences.jsonl` or `run_state.md` that is not the root in use,
+  `memory_root.py` prints a warning on stderr naming both paths and both fixes. The resolved root
+  is unchanged. Orchestrators repeat the warning in their report and experience record. A
+  `memory/` without orchestrator domains or runtime data (an SRAM macro directory, say) is not
+  mistaken for agent memory.
+
+#### Added
+
+- **The resolver is installed for every IDE.** `memory_root.py --init` copies the script to
+  `${XDG_DATA_HOME:-~/.local/share}/chip-design-agents/digital/bin/memory_root.py`
+  (Windows: `%LOCALAPPDATA%\chip-design-agents\digital\bin\`), a path that does not depend on
+  `$CHIP_DESIGN_MEMORY_ROOT`. `install.sh` now runs `--init` after every target, not only Claude
+  Code; `install.ps1` runs it for the first time; the npm installer already did.
+- **Memory-keeper reminder.** Nothing counted the "every 10 orchestrator sessions" rule. When it
+  prints the root, the resolver now lists on stderr each domain with 10 or more experience
+  records since its last distillation, and orchestrators relay that line.
+  `distill.py <domain> --mark-distilled`, a new last step of memory-keeper, records the point in
+  `<MEM>/<domain>/.distill_state.json`. A domain never distilled counts from zero.
+- **`memory_root.py --merge-from PATH`** merges another memory root into the resolved one:
+  experience records whose `run_id` is missing are appended (the destination wins on a clash,
+  malformed source lines are skipped and counted), `run_state.md` and `knowledge.md` are copied
+  only where absent, and nothing is overwritten or deleted. A malformed destination file stops
+  the merge. `memory/README.md` gains "Upgrading from a per-project `memory/`".
+- Tests: `tests/test_memory_root.py` (detection, warning, merge, installed copy, reminder), and
+  contract tests that pin the orchestrators' and skills' lookup together, run it against a fake
+  plugin cache and against an `--init`-installed copy, and check every installer runs `--init`.
+
+#### Not changed
+
+- Resolution order. The central root still wins over a project `memory/` unless
+  `$CHIP_DESIGN_MEMORY_ROOT` says otherwise; preferring the project tree automatically would
+  move other users' memory without notice.
+- Issue #136's defects 3 and 4 (record on every invocation, superseding records) were fixed by
+  #138.
+- Plugin versions; bump them at release.
+
 ### Commercial RTL→GDS: measured Tool Notes from a Sky130 three-flow comparison
 
 The outlines from the scaffolding entry below are replaced by commands and failure modes measured
