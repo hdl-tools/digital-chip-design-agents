@@ -67,6 +67,11 @@ Open `fix_requests[]` are serviced first, even when an architecture refinement i
 flagged or a replay chain is halted: refining on top of a functional bug wastes the run. Say
 in the summary that a refinement or a chain is pending.
 If none is open, check the replay chain, `refinement_replay`:
+- **Convergence pending** — `status` is `running` or `halted`, and either `current_domain` is
+  null or the requester's domain is in `completed_domains` while `constraint_closed` is null:
+  an earlier run stopped between the requester's sign-off and `check_convergence`. Apply the
+  `running` concurrency guard below first; then go to `check_convergence` (and from there
+  `replay_close` or the next domain). Never set `halted` with a null `current_domain`.
 - `status: "halted"` and `pending_approval` is null → the user dealt with whatever halted it:
   resume at `dispatch_replay_domain` for `current_domain` (skip `start_replay` and
   `preflight_tools`).
@@ -85,12 +90,20 @@ If no chain is to be driven, check the architecture refinement flag: `architectu
 true` with a non-null `architecture.refinement_request`. Read the request's `status` (absent
 means `open`, for requests written before it existed):
 - `open` → check the cap first. Read `pipeline_config.max_arch_refinement_iterations`
-  (default 1) and `arch_refinement_iteration_count` (absent = 0). If the count has reached
-  the cap, do not dispatch: take the escalation branch of `signoff_or_escalate` with
-  `failure_class: "resource_limit"` and the reason `resource_limit: <count> architecture
-  refinement(s) dispatched since the last converged replay (max_arch_refinement_iterations
-  <cap>); <requested_by> now reports <constraint_ref>: <measured> - relax the constraint,
-  raise the cap, or pick a candidate by hand`. Otherwise → `claim_refinement`.
+  (default 1) and `arch_refinement_iteration_count` (absent = 0). The count is the number of
+  refinements **serviced** in the current episode (see Counter lifecycle below).
+  1. **Close a finished episode first.** If the count is above 0, find the last serviced
+     `architecture.refinement_history[]` entry. If no `refinement_replay` names its
+     `requested_at`, and no `pending_approval` of type `refinement_replay` names it either, the
+     user replayed it by hand (the handoff offers that): the episode is over. Atomic RMW:
+     reset the count to 0, and append a `history[]` entry saying so.
+  2. If the count has still reached the cap, do not dispatch: take the escalation branch of
+     `signoff_or_escalate` with `failure_class: "resource_limit"` and the reason
+     `resource_limit: <count> architecture refinement(s) serviced since the last closed replay
+     (max_arch_refinement_iterations <cap>; the last chain ended <status>); <requested_by> now
+     reports <constraint_ref>: <measured> - relax the constraint, raise the cap, pick a
+     candidate by hand, or reset arch_refinement_iteration_count to 0 to treat this as a new
+     problem`. Otherwise → `claim_refinement`.
 - `claimed`, and the latest activity is within the last 10 minutes → another pipeline run is
   servicing it: exit with a warning, as for a recently claimed `fix_request`. The latest
   activity is the later of `claimed_at` and the newest `history[]` entry from
@@ -186,13 +199,25 @@ Then re-read `design_state.json`:
   `serviced_by_run` → `invalidate_downstream`.
 - **Halted at a checkpoint**: `pending_approval.type == "checkpoint"` set by
   `architecture-orchestrator` (`arch_signoff` is a configured checkpoint). Release the claim:
-  atomic RMW setting `refinement_request.status = "open"` and `claimed_at = null`. Print the
-  checkpoint message and exit. After the user approves, re-invoking this orchestrator
-  dispatches architecture again.
+  atomic RMW setting `refinement_request.status = "open"` and `claimed_at = null`, and
+  decrement `arch_refinement_iteration_count` (the claim's increment; nothing was serviced).
+  Print the checkpoint message and exit. After the user approves, re-invoking this
+  orchestrator dispatches architecture again, within the cap.
 - **Otherwise** the request is still open or claimed: the architecture run ended without
   closing it. Atomic RMW: set `refinement_request.status = "abandoned"` (leave
-  `refinement_needed` and the rest of the request as they are) and take the escalation branch
-  of `signoff_or_escalate` with the refinement reason below.
+  `refinement_needed` and the rest of the request as they are), decrement
+  `arch_refinement_iteration_count` (nothing was serviced, so a retry is not a second
+  refinement), and take the escalation branch of `signoff_or_escalate` with the refinement
+  reason below. The same holds when `detect_open_fix_requests` takes this path for a stale
+  claim.
+
+**Counter lifecycle.** `arch_refinement_iteration_count` counts refinements serviced in the
+current episode. It rises in `claim_refinement` (before the dispatch, so an interrupted run
+still counts until the next run resolves the claim), falls back on every path that ends
+without a serviced request (checkpoint release, abandoned, stale claim), and returns to 0 when
+the episode closes: `replay_close` (converged), or a serviced refinement that was replayed by
+hand (`detect_open_fix_requests`, cap check step 1). It stays up after `diverged` and
+`superseded`: those are what the cap is for. The user may also reset it to 0.
 
 ### invalidate_downstream
 A narrow, explicit exception to Behaviour Rule 4. A refinement changes the microarchitecture,
@@ -308,26 +333,31 @@ domain's key is the one `invalidate_downstream` names (`rtl`, `verification_stat
 `formal_signoff` for `formal` — `synthesis`, `dft`, `sta`, `pd`). Take the first that applies:
 1. **A new refinement request** (`architecture.refinement_needed` set again by any domain) →
    `check_convergence`, which decides between diverged and superseded.
-2. **Signed off**: `signoff` (or `formal_signoff`) is `true` and `stale_reason` is null.
+2. **The requester missed the chain's constraint**: this domain is the requester's, and its
+   terminal entry has `failure_class` `timing` or `power_area` with `constraint_ref` equal to
+   the chain's (whether or not it filed a new request) → `check_convergence`, which records
+   the divergence. Never send this case to step 7: halting and resuming would re-run the
+   requester and fail the same way, forever.
+3. **Signed off**: `signoff` (or `formal_signoff`) is `true` and `stale_reason` is null.
    Atomic RMW: append the domain to `completed_domains`, set `current_domain` to the next
    one in `replay_domains` (null after the last), `updated_at` to now. Append a
    `check_replay_domain` `history[]` entry (`decision: "proceed"`). Then: the requester's
    domain → `check_convergence`; another domain left → `dispatch_replay_domain`; none left →
    `replay_close`.
-3. **New open `fix_request`** written by the domain's verification or formal run → run the
+4. **New open `fix_request`** written by the domain's verification or formal run → run the
    fix loop (`dispatch_to_producer` → … → `check_iteration_cap`) on it, with this chain still
    `running`. Its success branch returns here for the same domain (`re_verify` already re-ran
    it); its escalation branch halts the chain.
-4. **A checkpoint**: `pending_approval.type == "checkpoint"` set by the domain → atomic RMW:
+5. **A checkpoint**: `pending_approval.type == "checkpoint"` set by the domain → atomic RMW:
    `status: "halted"`, `halt_reason: "checkpoint <stage> set by <agent> awaits approval"`.
    Append a `history[]` entry (`decision: "await_approval"`), print the checkpoint message,
    and exit. After the user approves it, re-invoking resumes at this domain, whose own gate
    now passes.
-5. **A job handed over** (the terminal entry or report names a job still running, its job id
+6. **A job handed over** (the terminal entry or report names a job still running, its job id
    and log) → `status: "halted"`, `halt_reason: "long-running job <id> (<log>) of <domain>
    still running; re-invoke when it has finished"`, `history[]` entry with `decision:
    "await_approval"`, and exit. Never report that domain as signed off.
-6. **Anything else** (escalation, `input_setup`, `tool_missing`, `spec_gap`, `confidence: low`, a missing
+7. **Anything else** (escalation, `input_setup`, `tool_missing`, `spec_gap`, `confidence: low`, a missing
    tool, a stale input it refused to consume) → `status: "halted"`, `halt_reason` quoting the
    domain's terminal `reason`, and take the escalation branch of `signoff_or_escalate`
    carrying that `reason` and `failure_class`. Resolving it is the user's; clearing
@@ -336,7 +366,7 @@ domain's key is the one `invalidate_downstream` names (`rtl`, `verification_stat
 ### check_convergence
 Decide whether the refinement did what it was for. Read the requester's terminal `history[]`
 entry and its domain key (the requester is `refinement_replay.requested_by`):
-- **Closed**: the requester's domain signed off (step 2 above) and its terminal entry has
+- **Closed**: the requester's domain signed off (step 3 above) and its terminal entry has
   `failure_class: "none"`; where it carries `constraint_ref`, that is the chain's or one met
   alongside it. Atomic RMW: `constraint_closed: true`. Append a `history[]` entry
   (`decision: "proceed"`, `constraint_ref`, a `reason` with the old and new measurement).
@@ -404,7 +434,7 @@ escalation path.
 - `verification_status.signoff=true` (or `formal_signoff=true`) for the re-verified domain
 - `cross_domain_iteration_count ≤ pipeline_config.max_cross_domain_iterations` (default 3)
 - Replay chain: every domain in `refinement_replay.replay_domains` is in `completed_domains`, each signed off with `stale_reason` null, `constraint_closed: true`, `status: "converged"`
-- `arch_refinement_iteration_count ≤ pipeline_config.max_arch_refinement_iterations` (default 1)
+- `arch_refinement_iteration_count ≤ pipeline_config.max_arch_refinement_iterations` (default 1), and 0 after a converged chain
 
 ## Stage Agent Output Format
 Each stage must return:
@@ -582,7 +612,7 @@ Atomic read-modify-write of `design_state.json`:
 6. Write `pipeline_config` if absent (default: `{ "max_cross_domain_iterations": 3 }`); never overwrite a user-supplied value. Read `max_arch_refinement_iterations` (default 1) and `replay_idle_minutes` (default 10) from it, but never write them: an absent key means its default.
 7. Set `pending_approval` if escalating or at `refinement_handoff` (else leave unchanged).
 7a. Refinement branch only: the `refinement_request.status`/`claimed_at`, `arch_refinement_iteration_count` and `invalidate_downstream` keys (Behaviour Rule 4).
-7b. Replay chain only: `refinement_replay` (every stage that moves it), `arch_refinement_iteration_count` (reset at `replay_close`), and `pending_approval` (cleared at `start_replay`).
+7b. Replay chain only: `refinement_replay` (every stage that moves it), `arch_refinement_iteration_count` (see Counter lifecycle under `dispatch_architecture`), and `pending_approval` (cleared at `start_replay`).
 8. On success: remove resolved entries (`session_id = pipeline_session_id`, `status=fixed|abandoned`) from `fix_requests[]` and append them to `archive_fix_requests[]`.
 9. Append one entry to `history[]`.
 10. Write to a unique temp file (`design_state.<pid>.<uuid>.tmp`), then rename it to `design_state.json`. Hold an exclusive lock (e.g. flock on `design_state.json.lock`) from the read in step 1 until this rename completes, so that concurrent orchestrators cannot lose each other's updates. Every other write to `design_state.json` this file describes (per-stage `history[]` appends, gates) takes the same lock and temp-file path.

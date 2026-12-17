@@ -43,6 +43,30 @@ Several orchestrators could overwrite or erase state another one owned. Approval
 - New contract tests: one stage name per checkpoint gate, conditional set and clear, the read
   list, the shared `stale_reason` rule, the locked write protocol, `constraint_ref` never a
   fix id, the single divergence write, and memory-IP's dispatched-only claim.
+### issue #154: the replay chain's refinement counter, resume and divergence paths
+
+#### Fixed
+
+- **A released or abandoned claim no longer uses up the cap.** `arch_refinement_iteration_count`
+  now counts refinements *serviced* in the current episode: it rises at `claim_refinement` and
+  falls back when the claim ends unserviced (an `arch_signoff` checkpoint, an abandoned or stale
+  claim). Before, with the default cap of 1, the documented "approve arch_signoff and re-invoke"
+  and "set the request back to open to retry" paths escalated `resource_limit` instead.
+- **The counter resets when the episode closes**: a converged chain, or a serviced refinement the
+  user replayed by hand (detected at the cap check). It stays up after `diverged` and
+  `superseded`, and the escalation now tells the user they may reset it to start a new problem.
+- **An interrupted chain resumes at `check_convergence`** when it stopped between the
+  requester's sign-off and the convergence check (null `current_domain`, or `constraint_closed`
+  still null), instead of being marked `halted` with a null `current_domain`.
+- **A requester that misses the chain's constraint is recorded `diverged`** even when it filed no
+  new request: `check_replay_domain` now routes it to `check_convergence` (new step 2) instead of
+  the generic halt, which re-ran it and failed the same way on every resume.
+
+#### Added
+
+- Examples `design_state.arch_refinement_checkpoint_released.json` and
+  `design_state.arch_refinement_replay_convergence_pending.json`, and contract tests for each
+  path.
 ### issue #161: wrappers, MCP servers and analysis tools work outside a checkout
 
 Agents named wrappers by a repo-relative path, and the installers copied only `agents/`,
