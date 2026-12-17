@@ -28,6 +28,7 @@ import {
   rmSync,
   mkdirSync,
   cpSync,
+  chmodSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, dirname, resolve, sep } from "node:path";
@@ -70,6 +71,8 @@ function sortedSubdirs(p) {
 }
 
 const posixKey = (p) => p.split(sep).join("/");
+// cpSync filter: never ship Python bytecode caches from a working checkout.
+const noPycache = (p) => !p.split(sep).includes("__pycache__") && !p.endsWith(".pyc");
 
 // All plugins/<domain>/skills/<name>/SKILL.md, sorted like sorted(glob(...)).
 function listSkills(root) {
@@ -132,13 +135,15 @@ function ensureDurablePayload() {
 // it copies each <domain>/knowledge.md seed into the central root if absent and
 // migrates any repo-local runtime data, and installs the resolver at
 // <data>/chip-design-agents/digital/bin/memory_root.py, where the agents of every
-// IDE look for it. Skips with a hint when python is absent.
+// IDE look for it, plus the runtime tree (<data>/chip-design-agents/digital/runtime:
+// wrappers, MCP servers and configs, analysis tools). Skips with a hint when python
+// is absent.
 function seedMemory() {
   const resolver = join(
     PACKAGE_ROOT, "plugins", "infrastructure", "skills", "memory-keeper", "memory_root.py"
   );
   if (!existsSync(resolver)) return;
-  console.log("\nSeeding central memory root and installing the resolver...");
+  console.log("\nSeeding central memory root and installing the resolver and runtime tools...");
   for (const py of ["python3", "python"]) {
     const r = spawnSync(py, [resolver, "--init"], { encoding: "utf8" });
     if (r.error) continue; // interpreter not found — try the next candidate
@@ -200,9 +205,19 @@ function installClaude({ required }) {
     rmSync(dest, { recursive: true, force: true });
     mkdirSync(dest, { recursive: true });
 
-    for (const sub of ["agents", "skills", ".claude-plugin"]) {
+    // tools/ and mcp/ (infrastructure only) hold the wrappers and MCP servers: agents
+    // look for them here after a checkout, before the data-dir runtime tree.
+    for (const sub of ["agents", "skills", ".claude-plugin", "tools", "mcp"]) {
       const from = join(src, sub);
-      if (existsSync(from)) cpSync(from, join(dest, sub), { recursive: true });
+      if (existsSync(from)) cpSync(from, join(dest, sub), { recursive: true, filter: noPycache });
+    }
+    // mcp-adapter.py runs wrappers directly: they need their execute bit, which an
+    // npm tarball does not always keep.
+    const toolsDir = join(dest, "tools");
+    if (existsSync(toolsDir) && process.platform !== "win32") {
+      for (const f of readdirSync(toolsDir)) {
+        if (f.endsWith(".sh") || f.endsWith(".py")) chmodSync(join(toolsDir, f), 0o755);
+      }
     }
     for (const file of ["README.md", "LICENSE"]) {
       const from = join(PACKAGE_ROOT, file);
@@ -215,9 +230,9 @@ function installClaude({ required }) {
   // and updates keep working after the reclaimable npm/npx package dir is gone.
   rmSync(installRoot, { recursive: true, force: true });
   mkdirSync(installRoot, { recursive: true });
-  for (const sub of [".claude-plugin", "plugins"]) {
+  for (const sub of [".claude-plugin", "plugins", "tools"]) {
     const from = join(PACKAGE_ROOT, sub);
-    if (existsSync(from)) cpSync(from, join(installRoot, sub), { recursive: true });
+    if (existsSync(from)) cpSync(from, join(installRoot, sub), { recursive: true, filter: noPycache });
   }
   for (const file of ["README.md", "LICENSE"]) {
     const from = join(PACKAGE_ROOT, file);

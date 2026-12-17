@@ -131,6 +131,40 @@ bash /path/to/digital-chip-design-agents/install.sh --ide all
 Domain knowledge is loaded directly from the plugin source files — no duplicate content.
 Re-run the install command to pick up any future updates.
 
+## Wrappers, MCP servers and analysis tools
+
+The EDA wrappers (`wrap-*.sh`), the MCP servers and their configs, and the analysis tools
+(`experience_search.py`, `qor_trends.py`) run outside a checkout too. Every installer run
+(Options A, B and D, whatever the target) ends with `memory_root.py --init`, which installs them
+as a **runtime tree**:
+
+```text
+<data>/chip-design-agents/digital/runtime/
+  plugins/infrastructure/tools/   wrappers and MCP server scripts
+  plugins/infrastructure/mcp/     mcp-*.json, paths already pointing at this tree
+  tools/                          experience_search.py, qor_trends.py
+```
+
+`<data>` is `$XDG_DATA_HOME` (default `~/.local/share`), or `%LOCALAPPDATA%` on Windows. For
+Claude Code the installers also put `tools/` and `mcp/` in the infrastructure plugin's cache
+directory. Agents look for wrappers in a checkout, then the plugin cache, then the runtime tree.
+
+After a marketplace install (Option C), install the runtime tree once from the marketplace's
+clone of this repository, usually `~/.claude/plugins/marketplaces/digital-chip-design-agents`:
+
+```bash
+python3 ~/.claude/plugins/marketplaces/digital-chip-design-agents/plugins/infrastructure/skills/memory-keeper/memory_root.py --init
+```
+
+**Registering an MCP server.** Claude Code reads MCP servers from a project's `.mcp.json` or
+from `claude mcp add` — not from `.claude/settings.json`. Take a server entry from a runtime
+config and register it, for example:
+
+```bash
+claude mcp add-json yosys "$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["mcpServers"]["yosys"]))' \
+  ~/.local/share/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/mcp-yosys.json)"
+```
+
 ## Usage — describe your task in natural language
 
 ```

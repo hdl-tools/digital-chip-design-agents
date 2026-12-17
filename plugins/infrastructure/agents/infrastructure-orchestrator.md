@@ -72,6 +72,32 @@ the owning domain skill.
 > which, proves the listing is obtainable, enumerates available versions and generates
 > `load-modules.sh`.
 
+<!-- BEGIN SHARED:wrapper-location (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+### Wrapper and MCP Location
+Wrapper and MCP paths in this file (`plugins/infrastructure/tools/…`,
+`plugins/infrastructure/mcp/…`) are repo-relative: they exist only in a checkout of this
+repository. Resolve the tools directory once at session start — the checkout, then the Claude
+Code plugin cache, then the runtime tree every installer writes:
+
+```bash
+T=plugins/infrastructure/tools
+[ -d "$T" ] || T=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/tools 2>/dev/null | sort -V | tail -1)
+[ -n "$T" ] || T="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/runtime/plugins/infrastructure/tools"
+[ -d "$T" ] && echo "$T"
+```
+
+Run each wrapper this file names as `$T/wrap-<tool>.sh`. If none of the three directories
+exists, the wrapper tier is unavailable: say so once in the report, naming the paths tried and
+the fix (re-run the installer), and use direct execution. A missing wrapper directory is not a
+missing tool — never record it as `tool_missing`.
+
+An MCP server counts as available only when it is connected in this session. Claude Code reads
+MCP servers from the project's `.mcp.json` or from `claude mcp add` — not from
+`.claude/settings.json`. Ready-to-register configs, with paths filled in, are in
+`<data>/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/`. Never register a server
+yourself; tell the user which one would help.
+<!-- END SHARED:wrapper-location -->
+
 ## Loop-Back Rules
 - tool_installation FAIL (python3 missing)                      → escalate immediately (python3 required for all wrappers) `tool_missing`
 - tool_installation FAIL (python3 module not loaded)            → escalate: "tool_missing: Python available via module `<python_env.module_name>` but not loaded — source load-modules.sh then re-run" `tool_missing`
@@ -88,7 +114,7 @@ the owning domain skill.
 - tool_discovery WARN (coverage-reporting gap: simulator found, `urg`/`imc` not)  → proceed (record in `coverage_reporting_gaps`; coverage can be collected but not reported for that simulator — never a coverage FAIL)
 - tool_discovery FAIL (no non-`bundled` Python meets the cocotb floor)      → escalate: "tool_missing: every Python candidate is either bundled in an EDA install tree or older than <floor>; install a system Python >= <floor> or name one" `tool_missing`
 - environment_validation WARN (parallel-job bound term unmeasurable, or sim_build free space low) → proceed (record the `null` term or the shortfall in `regression_resources`; the verification flow reads it)
-- wrapper_deployment FAIL (permission denied)                   → escalate with `sudo chmod +x plugins/infrastructure/tools/*.sh` `resource_limit`
+- wrapper_deployment FAIL (permission denied)                   → escalate with `sudo chmod +x "$T"/*.sh` (`$T` from Wrapper and MCP Location) `resource_limit`
 
 ## State Object
 Initialise and maintain this JSON state across all stages:

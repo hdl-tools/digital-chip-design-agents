@@ -33,11 +33,37 @@ rtl_adaptation → partitioning → fpga_synthesis → bring_up → sw_validatio
 
 ### MCP Preference
 When invoking open-source tools, follow the execution hierarchy:
-1. **MCP server** — use `yosys` MCP for synthesis/P&R if active in `.claude/settings.json` (lowest context overhead);
+1. **MCP server** — use `yosys` MCP for synthesis/P&R if that server is connected (registered in the project's `.mcp.json` or with `claude mcp add`) (lowest context overhead);
    use `symbiflow` MCP for bounded formal property checks only (`symbiflow` wraps SymbiYosys/`sby`,
    not an FPGA synthesis tool — do not use it for `fpga_synthesis` or `partitioning` stages)
 2. **Wrapper script** — `wrap-yosys.sh` for synthesis; `wrap-symbiflow.sh` for formal checks (structured JSON output)
 3. **Direct execution** — last resort; FPGA synthesis and P&R logs are large
+
+<!-- BEGIN SHARED:wrapper-location (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+### Wrapper and MCP Location
+Wrapper and MCP paths in this file (`plugins/infrastructure/tools/…`,
+`plugins/infrastructure/mcp/…`) are repo-relative: they exist only in a checkout of this
+repository. Resolve the tools directory once at session start — the checkout, then the Claude
+Code plugin cache, then the runtime tree every installer writes:
+
+```bash
+T=plugins/infrastructure/tools
+[ -d "$T" ] || T=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/tools 2>/dev/null | sort -V | tail -1)
+[ -n "$T" ] || T="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/runtime/plugins/infrastructure/tools"
+[ -d "$T" ] && echo "$T"
+```
+
+Run each wrapper this file names as `$T/wrap-<tool>.sh`. If none of the three directories
+exists, the wrapper tier is unavailable: say so once in the report, naming the paths tried and
+the fix (re-run the installer), and use direct execution. A missing wrapper directory is not a
+missing tool — never record it as `tool_missing`.
+
+An MCP server counts as available only when it is connected in this session. Claude Code reads
+MCP servers from the project's `.mcp.json` or from `claude mcp add` — not from
+`.claude/settings.json`. Ready-to-register configs, with paths filled in, are in
+`<data>/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/`. Never register a server
+yourself; tell the user which one would help.
+<!-- END SHARED:wrapper-location -->
 
 ## Loop-Back Rules
 - fpga_synthesis FAIL (WNS < −0.5 ns)      → rtl_adaptation    (add pipeline regs) (max 3×) `timing`

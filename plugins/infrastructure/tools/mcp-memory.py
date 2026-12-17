@@ -24,13 +24,34 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
 # tools/experience_search.py is the source of truth for ranking + the memory
 # root resolver. plugins/infrastructure/tools/mcp-memory.py -> repo root is parents[3].
 REPO_ROOT = Path(__file__).resolve().parents[3]
-_SEARCH_PATH = REPO_ROOT / "tools" / "experience_search.py"
+
+
+def _runtime_root() -> Path:
+    """The runtime tree every installer writes (memory_root.runtime_install_path)."""
+    if sys.platform.startswith("win"):
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME")
+        base = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return base / "chip-design-agents" / "digital" / "runtime"
+
+
+# A checkout (or the runtime tree itself) holds tools/ three levels up; the Claude Code
+# plugin cache ships only this plugin, so fall back to the runtime tree.
+_CANDIDATES = [REPO_ROOT / "tools" / "experience_search.py",
+               _runtime_root() / "tools" / "experience_search.py"]
+_SEARCH_PATH = next((p for p in _CANDIDATES if p.is_file()), None)
+if _SEARCH_PATH is None:
+    sys.exit("[mcp-memory] tools/experience_search.py not found; looked in: "
+             + ", ".join(str(p) for p in _CANDIDATES)
+             + ". Re-run the installer, which installs it with the runtime tree.")
 
 _spec = importlib.util.spec_from_file_location("experience_search", _SEARCH_PATH)
 experience_search = importlib.util.module_from_spec(_spec)
