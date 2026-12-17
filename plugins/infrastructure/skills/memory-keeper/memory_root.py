@@ -27,6 +27,13 @@ user. Every installer runs ``--init``, so agents installed for any IDE can find
 the resolver there when neither a repository checkout nor the Claude Code plugin
 cache holds it.
 
+``--init`` run from a checkout (or the npm package) also installs the runtime tree at
+``runtime_install_path()`` (``<data>/chip-design-agents/<FLAVOR>/runtime``): the EDA
+wrappers, MCP servers and configs, this resolver, ``distill.py`` and the analysis tools
+``tools/experience_search.py`` and ``tools/qor_trends.py``, laid out as in the repository
+so their repo-relative imports keep working. Agents look for wrappers there after a
+checkout and the plugin cache; ``mcp-*.json`` configs point at it.
+
 Printing the root also reminds, on stderr, which domains have
 ``DISTILL_EVERY`` or more experience records since memory-keeper last distilled
 them (``distill.py <domain> --mark-distilled`` records that point).
@@ -101,6 +108,78 @@ def install_resolver() -> Path | None:
     shutil.copyfile(src, tmp)
     os.replace(tmp, dest)
     return dest
+
+
+# Repo-relative paths copied into the runtime tree, in the repository's own layout.
+RUNTIME_ENTRIES = (
+    "plugins/infrastructure/tools",
+    "plugins/infrastructure/mcp",
+    "plugins/infrastructure/skills/memory-keeper/memory_root.py",
+    "plugins/infrastructure/skills/memory-keeper/distill.py",
+    "tools/experience_search.py",
+    "tools/qor_trends.py",
+)
+
+
+def runtime_install_path() -> Path:
+    """Fixed per-user directory holding the runtime tree (see the module docstring)."""
+    return _xdg_data_home() / "chip-design-agents" / FLAVOR / "runtime"
+
+
+def install_runtime(src_root: Path = REPO_ROOT) -> list[str]:
+    """Copy RUNTIME_ENTRIES from ``src_root`` into ``runtime_install_path()``.
+
+    Each entry is replaced whole (a directory is staged next to its destination and
+    swapped in), so files removed upstream do not linger. Entries absent from
+    ``src_root`` are skipped. Returns the entries installed.
+    """
+    dest_root = runtime_install_path()
+    if _same_path(src_root, dest_root):
+        return []
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    done = []
+    for rel in RUNTIME_ENTRIES:
+        src, dest = src_root / rel, dest_root / rel
+        if not src.exists():
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f".{dest.name}.tmp")
+        if tmp.is_dir():
+            shutil.rmtree(tmp)
+        if src.is_dir():
+            shutil.copytree(src, tmp, ignore=ignore)
+            if dest.is_dir():
+                shutil.rmtree(dest)
+        else:
+            shutil.copy2(src, tmp)
+        os.replace(tmp, dest)
+        done.append(rel)
+    _fill_mcp_paths(dest_root)
+    _make_executable(dest_root / "plugins" / "infrastructure" / "tools")
+    return done
+
+
+def _make_executable(tools: Path) -> None:
+    """mcp-adapter.py runs each wrapper directly, so it needs its execute bit even when
+    the source (an npm tarball, a Windows checkout) did not carry it."""
+    if not tools.is_dir():
+        return
+    for script in [*tools.glob("*.sh"), *tools.glob("*.py")]:
+        script.chmod(script.stat().st_mode | 0o111)
+
+
+MCP_PLACEHOLDER = "/absolute/path/to"
+
+
+def _fill_mcp_paths(root: Path) -> None:
+    """Point the runtime copy of every ``mcp-*.json`` at the runtime tree itself, so a
+    server entry can be registered (``.mcp.json`` / ``claude mcp add-json``) unedited."""
+    for cfg in sorted((root / "plugins" / "infrastructure" / "mcp").glob("mcp-*.json")):
+        text = cfg.read_text(encoding="utf-8")
+        if MCP_PLACEHOLDER in text:
+            # JSON-escape the path (a Windows path in POSIX form needs none, but be safe).
+            path = json.dumps(root.as_posix())[1:-1]
+            cfg.write_text(text.replace(MCP_PLACEHOLDER, path), encoding="utf-8")
 
 
 def seed_if_absent(seed_root: Path, dest_root: Path) -> list[str]:
@@ -407,11 +486,18 @@ def main(argv: list[str] | None = None) -> int:
             resolver_status = ("installed" if install_resolver() else "up to date")
         except OSError as exc:
             resolver_status = f"NOT installed: {exc}"
+        try:
+            installed = install_runtime()
+            runtime_status = (f"{len(installed)} entries installed" if installed
+                              else "skipped: not run from a checkout")
+        except OSError as exc:
+            runtime_status = f"NOT installed: {exc}"
         print(f"memory root: {root}")
         print(f"flavor:      {FLAVOR}")
         print(f"seeded:      {', '.join(seeded) if seeded else ('(skipped: --no-seed)' if args.no_seed else '(none — all present)')}")
         print(f"migrated:    {', '.join(moved) if moved else '(none)'}")
         print(f"resolver:    {resolver_install_path()} ({resolver_status})")
+        print(f"runtime:     {runtime_install_path()} ({runtime_status})")
     else:
         print(root)
         due = undistilled(root)

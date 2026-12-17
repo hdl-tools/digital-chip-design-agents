@@ -1,5 +1,5 @@
 {
-  "_comment": "OpenSTA interactive session MCP server — keeps a persistent sta process alive between calls. Exposes load_design, report_timing, report_slack_histogram, check_timing, run_tcl, close_design. Preferred over mcp-opensta.json for multi-corner ECO iteration loops. Replace /absolute/path/to with the actual repo root path.",
+  "_comment": "OpenSTA interactive session MCP server — keeps a persistent sta process alive between calls. Exposes load_design, report_timing, report_slack_histogram, check_timing, run_tcl, close_design. Preferred over mcp-opensta.json for multi-corner ECO iteration loops. Register it with Claude Code in a project .mcp.json (merge this mcpServers block) or with `claude mcp add-json <name> '<server object>'`; Claude Code does not read MCP servers from .claude/settings.json. Replace /absolute/path/to with the directory that holds plugins/ (a checkout); the installer's runtime copy under <data>/chip-design-agents/digital/runtime has it filled in already.",
   "mcpServers": {
     "opensta-session": {
       "type": "stdio",

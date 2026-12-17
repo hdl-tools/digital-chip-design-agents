@@ -54,6 +54,32 @@ placed/routed, prefer:
 3. **Wrapper script** — `wrap-openroad.sh` / `wrap-klayout.sh` if MCP not configured
 4. **Direct execution** — last resort
 
+<!-- BEGIN SHARED:wrapper-location (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+### Wrapper and MCP Location
+Wrapper and MCP paths in this file (`plugins/infrastructure/tools/…`,
+`plugins/infrastructure/mcp/…`) are repo-relative: they exist only in a checkout of this
+repository. Resolve the tools directory once at session start — the checkout, then the Claude
+Code plugin cache, then the runtime tree every installer writes:
+
+```bash
+T=plugins/infrastructure/tools
+[ -d "$T" ] || T=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/tools 2>/dev/null | sort -V | tail -1)
+[ -n "$T" ] || T="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/runtime/plugins/infrastructure/tools"
+[ -d "$T" ] && echo "$T"
+```
+
+Run each wrapper this file names as `$T/wrap-<tool>.sh`. If none of the three directories
+exists, the wrapper tier is unavailable: say so once in the report, naming the paths tried and
+the fix (re-run the installer), and use direct execution. A missing wrapper directory is not a
+missing tool — never record it as `tool_missing`.
+
+An MCP server counts as available only when it is connected in this session. Claude Code reads
+MCP servers from the project's `.mcp.json` or from `claude mcp add` — not from
+`.claude/settings.json`. Ready-to-register configs, with paths filled in, are in
+`<data>/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/`. Never register a server
+yourself; tell the user which one would help.
+<!-- END SHARED:wrapper-location -->
+
 ## Loop-Back Rules
 - placement FAIL (pre-CTS WNS below −10 % of the clock period, i.e. < −0.1 × 1000 / `constraints.clock.clk_mhz` ns) → floorplan (max 2×) `timing`
 - placement FAIL (routing congestion overflow > 1 %, or a density hotspot > 90 % that blocks routing) → floorplan (max 2×) `power_area` (adjust placement blockages, macro channels or utilisation)

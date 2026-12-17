@@ -240,6 +240,14 @@ if [[ -n "${SEL[claude]:-}" ]]; then
     cp -r "$src/agents"         "$dest/"
     cp -r "$src/skills"         "$dest/"
     cp -r "$src/.claude-plugin" "$dest/"
+    # Wrappers and MCP servers (infrastructure only): agents look for them here
+    # after a checkout, before the data-dir runtime tree.
+    for sub in tools mcp; do
+      [[ -d "$src/$sub" ]] && cp -r "$src/$sub" "$dest/"
+    done
+    find "$dest" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
+    # mcp-adapter.py runs wrappers directly: they need their execute bit.
+    if [[ -d "$dest/tools" ]]; then chmod +x "$dest/tools/"*.sh "$dest/tools/"*.py 2>/dev/null || true; fi
     [[ -f "$REPO_DIR/README.md" ]] && cp "$REPO_DIR/README.md" "$dest/"
     [[ -f "$REPO_DIR/LICENSE" ]]   && cp "$REPO_DIR/LICENSE"   "$dest/"
     echo "  [OK] $plugin"
@@ -576,8 +584,10 @@ fi  # end Codex block
 # Seed the central memory root from the in-repo memory/ seed (idempotent; copies
 # knowledge.md only if absent, migrates any repo-local runtime data) and install
 # the resolver at <data>/chip-design-agents/digital/bin/memory_root.py, where the
-# agents of every IDE look for it when no checkout or plugin cache holds it.
+# agents of every IDE look for it when no checkout or plugin cache holds it. It also
+# installs the runtime tree (<data>/chip-design-agents/digital/runtime: wrappers, MCP
+# servers and configs, experience_search.py, qor_trends.py) the same way.
 echo ""
-echo "Seeding central memory root and installing the resolver..."
+echo "Seeding central memory root and installing the resolver and runtime tools..."
 python3 "$REPO_DIR/plugins/infrastructure/skills/memory-keeper/memory_root.py" --init || \
   echo "  [skip] could not seed memory root; run memory_root.py --init manually."
