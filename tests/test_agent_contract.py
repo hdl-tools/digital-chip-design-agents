@@ -1383,6 +1383,7 @@ REFINEMENT_REQUESTERS = {
     "sta": REPO_ROOT / "plugins" / "sta" / "agents" / "sta-orchestrator.md",
 }
 REFINEMENT_HEADING = "## Architecture Refinement Request"
+PIPELINE_AGENT = REPO_ROOT / "plugins" / "meta" / "agents" / "pipeline-orchestrator.md"
 
 
 def test_architecture_persists_candidates_and_resumes_from_them():
@@ -1429,15 +1430,20 @@ def test_downstream_refinement_request_is_narrow(domain):
     for field in ("`candidates[]`", "`selected_candidate`", "`signoff`"):
         assert field in forbid, f"{domain} section does not forbid touching {field}"
     assert "Do not overwrite an open request" in section
-    assert "nothing dispatches it" in section, "the section implies automatic re-entry"
+    # Re-entry belongs to the pipeline-orchestrator (#135), never to the requester.
+    flat_section = " ".join(section.split())
+    assert "Re-entry is not yours" in flat_section, "the requester is told to re-run architecture"
+    assert "the pipeline-orchestrator" in flat_section and "dispatches the architecture orchestrator" in flat_section
+    assert '"status": "open"' in section, "a new request must be written as open"
 
     read = text.split("## Design State", 1)[1].split("### Write", 1)[0]
     assert "`architecture`" in read, f"{domain} never reads architecture.selected_candidate"
 
 
 def test_only_designated_domains_request_refinement():
-    """Any other domain writing refinement_needed would be an unreviewed cross-domain write."""
-    allowed = {ARCH_AGENT, *REFINEMENT_REQUESTERS.values()}
+    """Any other domain writing refinement_needed would be an unreviewed cross-domain write.
+    The pipeline-orchestrator reads the flag (#135) but writes only the request's status."""
+    allowed = {ARCH_AGENT, PIPELINE_AGENT, *REFINEMENT_REQUESTERS.values()}
     offenders = [
         _rel(path) for path in AGENT_FILES
         if path not in allowed and "refinement_needed" in _read(path)
@@ -2015,3 +2021,152 @@ def test_every_installer_runs_the_resolver_init_for_every_target():
     assert ps1.rindex("--init") > ps1.rindex('$Sel.ContainsKey("codex")')
     mjs = _read(REPO_ROOT / "bin" / "install.mjs")
     assert '[resolver, "--init"]' in mjs
+
+
+# ── issue #135 Phase 1: the pipeline dispatches architecture refinement ──────
+
+EXAMPLES = REPO_ROOT / "plugins" / "meta" / "skills" / "pipeline-orchestration" / "examples"
+INVALIDATED_KEYS = ("rtl", "verification_status", "synthesis", "dft", "sta", "pd")
+
+
+def _pipeline_stage(name: str) -> str:
+    text = _read(PIPELINE_AGENT)
+    return text.split(f"### {name}\n", 1)[1].split("\n### ", 1)[0].split("\n## ", 1)[0]
+
+
+def test_pipeline_has_a_refinement_branch_after_the_fix_loop():
+    text = _read(PIPELINE_AGENT)
+    stages = text.split("## Stage Sequence", 1)[1].split("## Stage Descriptions", 1)[0]
+    assert ("detect_open_fix_requests → claim_refinement → dispatch_architecture → "
+            "invalidate_downstream → refinement_handoff") in stages
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "Open `fix_requests[]` are serviced first" in detect
+    assert "absent means `open`" in detect
+    assert "within the last 10 minutes" in detect
+    # A long architecture run must not lose its claim to a second pipeline invocation.
+    assert "newest `history[]` entry from `architecture-orchestrator`" in detect
+    # An old unclosed claim is never silently re-dispatched.
+    assert "Do not re-dispatch" in detect and "abandoned" in detect
+
+
+def test_pipeline_claims_before_dispatching_architecture():
+    claim = _flat(_pipeline_stage("claim_refinement"))
+    assert '`architecture.refinement_request.status = "claimed"`' in claim
+    assert "claimed_at" in claim and "Touch no other `architecture` key" in claim
+    dispatch = _flat(_pipeline_stage("dispatch_architecture"))
+    assert "chip-design-architecture:architecture-orchestrator" in dispatch
+    assert "Block until it finishes" in dispatch
+    # Success is read from state, not trusted from the child's report.
+    assert "refinement_history[]" in dispatch and "serviced_by_run" in dispatch
+    assert '`refinement_request.status = "abandoned"`' in dispatch
+    assert 'Release the claim' in dispatch and '`refinement_request.status = "open"`' in dispatch
+
+
+def test_pipeline_invalidates_every_downstream_signoff_and_nothing_else():
+    inv = _flat(_pipeline_stage("invalidate_downstream"))
+    for key in INVALIDATED_KEYS:
+        assert f"`{key}`" in inv, key
+    for field in ("`signoff` to `false`", "`sim_signoff`", "`formal_signoff`", "`stale_reason`"):
+        assert field in inv, field
+    assert "Touch no other key" in inv and "never touch `architecture`" in inv
+    assert "An absent key means that domain never ran" in inv
+
+
+def test_pipeline_hands_the_replay_to_the_user():
+    handoff = _pipeline_stage("refinement_handoff")
+    assert "No replay runs unattended" in handoff
+    block = json.loads(JSON_FENCE.findall(handoff)[0])
+    assert block["type"] == "refinement_replay" and block["requires_user"] is True
+    for key in ("replay_domains", "selected_candidate", "constraint_ref", "measured"):
+        assert key in block, key
+    flat = _flat(handoff)
+    assert ("`rtl-design` (`rtl`), `verification`" in flat
+            and "`synthesis`, `dft`, `sta`, `pd`" in flat), "replay order is not fixed"
+    assert "Always include the domain that requested the refinement" in flat
+    assert 'decision: "await_approval"' in flat
+
+
+def test_pipeline_ownership_exception_is_narrow():
+    rule = _flat(_read(PIPELINE_AGENT).split("4. Never modify", 1)[1].split("\n5. ", 1)[0])
+    assert "`architecture.refinement_request.status` and `claimed_at`" in rule
+    assert "nothing else under `architecture` or another domain's key" in rule
+
+
+def test_pipeline_detects_the_refinement_replay_approval():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert '`type: "refinement_replay"`' in detect
+    skill = _flat(_read(PIPELINE_SKILL))
+    assert '`type: "refinement_replay"`' in skill
+    assert "### Architecture refinement dispatch (#135 Phase 1)" in _read(PIPELINE_SKILL)
+    assert "does not yet dispatch the architecture orchestrator" not in skill
+
+
+def test_architecture_honours_the_request_status():
+    rule = _flat(_read(ARCH_AGENT))
+    assert "whose `status` is `open`, `claimed` or absent" in rule
+    assert "Do not refine an `abandoned` request" in rule
+    assert '"status": "serviced"' in rule
+    assert "Never change `status` or `claimed_at` yourself" in rule
+
+
+STALE_TARGETS = [p for p in AGENT_FILES if p.name.endswith("-orchestrator.md")
+                 and p.parent.parent.name not in ("meta", "architecture")]
+
+
+@pytest.mark.parametrize("path", STALE_TARGETS, ids=_rel)
+def test_orchestrators_treat_a_stale_signoff_as_not_signed_off(path):
+    text = _read(path)
+    assert text.count("## Stale Sign-off") == 1, _rel(path)
+    section = _flat(text.split("## Stale Sign-off", 1)[1].split("\n## ", 1)[0])
+    assert "A non-null `stale_reason` means *not signed off*" in section
+    assert "Never consume it as a signed-off input" in section
+    assert "in the same atomic write that sets your `signoff` to `true`, and only then" in section
+    assert "never overwrite or clear it" in section
+
+
+def test_meta_experience_record_carries_refinement_metrics():
+    record = JSON_FENCE.findall(_read(PIPELINE_AGENT).split("### Write (session end)", 1)[1])[0]
+    for key in ("arch_refinement_count", "time_to_refinement_close", "invalidated_domains"):
+        assert key in record, key
+    assert "refinement_handed_off" in record
+
+
+def _validator():
+    jsonschema = pytest.importorskip("jsonschema")
+    return jsonschema.Draft202012Validator(json.loads(_read(SCHEMA)))
+
+
+@pytest.mark.parametrize("name", [
+    "design_state.arch_refinement.json",
+    "design_state.arch_refinement_claimed.json",
+    "design_state.arch_refinement_replay.json",
+])
+def test_refinement_examples_validate(name):
+    errors = list(_validator().iter_errors(json.loads(_read(EXAMPLES / name))))
+    assert not errors, [e.message for e in errors]
+
+
+@pytest.mark.parametrize("name,needle", [
+    ("design_state.bad_refinement_status.json", "pending"),
+    ("design_state.claimed_refinement_without_claimed_at.json", "claimed_at"),
+    ("design_state.stale_signoff_true.json", "False was expected"),
+])
+def test_refinement_negative_examples_fail_for_the_stated_reason(name, needle):
+    errors = list(_validator().iter_errors(json.loads(_read(EXAMPLES / "invalid" / name))))
+    assert errors, f"{name} validated clean"
+    def messages(errs):
+        for e in errs:
+            yield e.message
+            yield from messages(e.context)  # oneOf/anyOf branches hold the precise reason
+    text = " ".join(messages(errors))
+    assert needle in text, f"{name} was rejected for another reason: {text[:300]}"
+
+
+def test_replay_example_matches_the_handoff_contract():
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay.json"))
+    pa = state["pending_approval"]
+    assert pa["type"] == "refinement_replay"
+    invalidated = [k for k in INVALIDATED_KEYS if k in state]
+    assert all(state[k]["signoff"] is False and state[k]["stale_reason"] for k in invalidated)
+    assert state["architecture"]["refinement_history"][-1]["status"] == "serviced"
+    assert state["architecture"]["refinement_needed"] is False

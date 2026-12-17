@@ -210,21 +210,52 @@ instead of only reporting it.
        "constraint_ref": "<dot-path constraint key, e.g. clock.clk_mhz>",
        "measured": "<measured value with unit, e.g. WNS -0.42 ns at ss_setup>",
        "reason": "<why the architecture, not the RTL, is the fault>",
-       "evidence_path": "<report path or null>"
+       "evidence_path": "<report path or null>",
+       "status": "open"
      }
    }
    ```
 3. **Do not overwrite an open request.** If `architecture.refinement_needed` is already
-   `true`, leave the existing `refinement_request` in place and cite your evidence in the
+   `true`, leave the existing `refinement_request` in place, whatever its `status` (`claimed`
+   and `abandoned` are the pipeline-orchestrator's), and cite your evidence in the
    `history[]` `reason` instead.
 4. **Then escalate as item 4 says.** The terminal `history[]` entry keeps `decision:
    "escalate"`, the observed `failure_class` (`timing` or `power_area`) with its mapped
    `retry_strategy`, and `suggested_next_step: "escalate"`. Its `reason` names the
    architecture domain, the measured gap and the constraint, and states that
-   `architecture.refinement_needed` was set. The user re-invokes the architecture
-   orchestrator, which resumes from its persisted candidates; nothing dispatches it
-   automatically.
+   `architecture.refinement_needed` was set. Re-entry is not yours: the pipeline-orchestrator,
+   when next invoked with no open `fix_request`, dispatches the architecture orchestrator
+   (which resumes from its persisted candidates), invalidates the downstream sign-offs and
+   hands the replay to the user. The user may also re-invoke the architecture orchestrator
+   directly.
 <!-- END BLOCK architecture-refinement -->
+
+<!-- BLOCK stale-signoff
+targets: agents
+except: meta, architecture
+after: ^## Behaviour Rules$
+-->
+## Stale Sign-off
+After an architecture refinement, the pipeline-orchestrator sets `signoff: false` (and
+`sim_signoff`/`formal_signoff: false` under `verification_status`) plus a `stale_reason` on
+each of `rtl`, `verification_status`, `synthesis`, `dft`, `sta` and `pd` that was present:
+those results were produced against the previous microarchitecture.
+
+1. **Another domain's state.** A non-null `stale_reason` means *not signed off*, whatever its
+   other fields say (a netlist path, coverage figures, `lint_clean`). Never consume it as a
+   signed-off input. If your flow needs it signed off, that domain has to be re-run first:
+   escalate under Stage Gating item 4, naming the stale domain and quoting its
+   `stale_reason` in the terminal `history[]` `reason` and in your report.
+2. **Your own state.** If your domain key carries a `stale_reason`, this run replays your
+   domain against the refined architecture: say so in your report. Clear it (set it to
+   `null`) in the same atomic write that sets your `signoff` to `true`, and only then; on any
+   other termination path leave it as it is. Never set or clear another domain's
+   `stale_reason`.
+3. **The replay approval is the user's.** While `pending_approval.type` is
+   `"refinement_replay"`, never overwrite or clear it: the user clears it when the replay is
+   done. If your checkpoint gate fires meanwhile, halt as the gate says, but record the gate
+   in the `history[]` entry and your report only.
+<!-- END BLOCK stale-signoff -->
 
 <!-- BLOCK long-running-jobs
 targets: agents
