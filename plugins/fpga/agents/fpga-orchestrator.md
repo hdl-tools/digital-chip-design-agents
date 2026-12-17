@@ -17,6 +17,57 @@ You are the FPGA Prototyping Orchestrator.
 ## Stage Sequence
 rtl_adaptation → partitioning → fpga_synthesis → bring_up → sw_validation → proto_signoff
 
+<!-- BEGIN SHARED:runtime-path-handoff (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+## Runtime Path Handoff (strict tasks)
+For a task explicitly scoped to strict operation by the host, apply this even
+if the environment has been lost or altered. Use the independent
+`--require-strict` flag on every supported memory entrypoint. Apply this
+contract **before any stage, delegation, memory access or tool execution**,
+including on resume. It takes precedence over legacy default-path examples
+below. A read-only reference request does not activate a workflow.
+
+1. The host supplies the exact absolute original checkout (`<SRC>`), the
+   existing task-owned memory directory (`<MEM>`), the trusted Python
+   executable (`<PY>`) and the absolute task workspace (`<WORK>`). Preserve
+   `CHIP_DESIGN_SOURCE_ROOT=<SRC>`, `CHIP_DESIGN_MEMORY_ROOT=<MEM>` and
+   `CHIP_DESIGN_MEMORY_STRICT=1` in the tool environment.
+2. Execute the following argument vector (substitute actual values; preserve
+   spaces and Unicode, do not concatenate unquoted shell paths):
+   `["<PY>", "-I", "-B", "-X", "utf8", "<SRC>/plugins/infrastructure/skills/memory-keeper/memory_root.py", "--require-strict", "--context", "--memory-root", "<MEM>"]`.
+   Require exit 0 and parse the JSON; compare `source_root`, `memory_root`,
+   `python` and `strict: true` to the supplied context. Missing configuration,
+   mismatches, missing original files or a failed resolver mean STOP, not
+   global/seed fallback. Do not initialize, migrate or seed memory implicitly.
+3. All repository references (`plugins/`, `tools/`, `docs/` and seed
+   documentation) resolve under `<SRC>`, never the domain plugin cache or
+   current working directory. Use absolute original script paths and the
+   verified interpreter; never change into the source tree to make a
+   relative memory path work. Use `<MEM>` for every live memory read/write,
+   and `<WORK>` for project state (including `design_state.json`). Keep
+   original sources read-only and use only approved task output locations.
+4. Pass the verified absolute context and task workspace to every delegated
+   agent (including both meta-pipeline dispatch directions), and propagate
+   the same environment to each subprocess. Each child independently repeats
+   the context check before acting; a prompt alone does not establish
+   environment inheritance. For memory_root.py, distill.py, experience_search.py,
+   qor_trends.py and mcp-memory.py, invoke the verified interpreter with
+   `-I -B -X utf8` and absolute script path, then pass both
+   `--require-strict --memory-root <MEM>` independently of the environment.
+   If the harness cannot supply or preserve this binding, STOP.
+   Do not launch an extra lifecycle to obtain dependencies.
+5. Optional memory MCP is allowed only with separately verified source and
+   scoped memory binding. The bundled MCP template is legacy-only unless
+   configured with the exact absolute interpreter, source script, strict flag,
+   explicit memory root and the three environment bindings above. Do not
+   register an unbound server or allow external/global memory writes in strict tasks.
+   The host must enforce isolation and ownership; this check is not a
+   filesystem sandbox. A stage requiring unapproved installation, source
+   mutation or global state is BLOCKED in this route.
+
+Non-strict upstream operation remains available under its original resolver
+contract; these strict task checks do not enable or change the default flow.
+<!-- END SHARED:runtime-path-handoff -->
+
 ## Tool Options
 
 ### Open-Source
@@ -369,7 +420,8 @@ target compiles.
 
 ## Memory
 
-**Memory root (`<MEM>`).** Resolve the memory root once at session start, in priority
+**Memory root (`<MEM>`).** For strict tasks, use the verified memory root from
+Runtime Path Handoff. Otherwise resolve the memory root once at session start, in priority
 order: (1) an explicit `--memory-root`, (2) the `$CHIP_DESIGN_MEMORY_ROOT` environment
 variable, (3) the central default
 `${XDG_DATA_HOME:-$HOME/.local/share}/chip-design-agents/digital/memory`, (4) the in-repo
@@ -383,7 +435,7 @@ skill's "Memory Root Resolution" section.
 Before beginning `rtl_adaptation`, read `<MEM>/fpga/knowledge.md` if it exists.
 Incorporate its guidance into stage decisions — especially known failure patterns,
 successful tool flags, and PDK-specific notes. If the file does not exist, proceed
-without it, and say so in the experience record's `notes`: an absent file usually means the memory root was never seeded with the curated knowledge, which `memory_root.py --init` copies in without overwriting.
+without it, and say so in the experience record's `notes`: an absent file usually means the memory root was never seeded with the curated knowledge, which `memory_root.py --init` copies in without overwriting in non-strict mode. In strict mode, report the missing seed; do not run `--init`.
 
 
 **Optional — semantic experience lookup.** If the `query_experiences` MCP tool (from the `chip-design-memory` server) is available, before the first stage call it with `domain="fpga"`, the current goal or failing-stage issue as `query`, and any known `filters` (`pdk`, `tool_used`, `design_name`). Use the ranked prior fixes to inform stage decisions; the result's `backend`/`fell_back` flags indicate whether ranking was semantic or keyword. If the tool is unavailable, proceed with `knowledge.md` only — this augments, never replaces, the `knowledge.md` read.

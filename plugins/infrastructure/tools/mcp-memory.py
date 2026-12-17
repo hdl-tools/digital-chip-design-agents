@@ -24,12 +24,29 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
 # tools/experience_search.py is the source of truth for ranking + the memory
 # root resolver. plugins/infrastructure/tools/mcp-memory.py -> repo root is parents[3].
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+# Check the calling script's source before importing any repository dependency.
+# Do not rely on a resolver imported from an unverified cache to do this check.
+if (("__main__" == __name__ and "--require-strict" in sys.argv[1:])
+        or "CHIP_DESIGN_SOURCE_ROOT" in os.environ
+        or os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0") != "0"):
+    if os.environ.get("CHIP_DESIGN_MEMORY_STRICT") != "1":
+        raise SystemExit("Strict binding requires CHIP_DESIGN_MEMORY_STRICT=1")
+    if os.environ.get("CHIP_DESIGN_SOURCE_ROOT") is None:
+        raise SystemExit("Strict mode requires CHIP_DESIGN_SOURCE_ROOT")
+    if Path(os.environ["CHIP_DESIGN_SOURCE_ROOT"]) != REPO_ROOT:
+        raise SystemExit("CHIP_DESIGN_SOURCE_ROOT differs from the original tool source")
+    if not os.environ.get("CHIP_DESIGN_MEMORY_ROOT"):
+        raise SystemExit("Strict mode requires CHIP_DESIGN_MEMORY_ROOT")
+    sys.dont_write_bytecode = True
+
 _SEARCH_PATH = REPO_ROOT / "tools" / "experience_search.py"
 
 _spec = importlib.util.spec_from_file_location("experience_search", _SEARCH_PATH)
@@ -95,7 +112,8 @@ def _input_schema() -> dict:
     }
 
 
-def _handle_call(arguments: dict, memory_root: str | None) -> dict:
+def _handle_call(arguments: dict, memory_root: str | None,
+                 *, require_strict: bool = False) -> dict:
     domain = arguments.get("domain", "")
     query = arguments.get("query", "")
     if domain not in experience_search.VALID_DOMAINS:
@@ -115,6 +133,7 @@ def _handle_call(arguments: dict, memory_root: str | None) -> dict:
         min_records_threshold=int(arguments.get("min_records_threshold", 50)),
         memory_root=memory_root,
         backend=arguments.get("backend", "auto"),
+        require_strict=require_strict,
     )
 
 
@@ -124,11 +143,20 @@ def _handle_call(arguments: dict, memory_root: str | None) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="MCP stdio server for experience semantic/keyword search")
+        description="MCP stdio server for experience semantic/keyword search", allow_abbrev=False)
     parser.add_argument("--memory-root", default=None,
                         help="Explicit memory root (default: auto-detect)")
     parser.add_argument("--version", default="1.0.0")
+    parser.add_argument("--require-strict", action="store_true")
     args = parser.parse_args()
+    # Do not advertise a usable MCP server until strict scope is verified.
+    try:
+        strict = experience_search.strict_mode(required=args.require_strict)
+        if strict:
+            experience_search.resolve_memory_root(
+                args.memory_root, require_strict=args.require_strict)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
     description = (
         "Search past chip-design experience records by similarity; returns "
@@ -193,7 +221,8 @@ def main() -> None:
                 continue
 
             try:
-                result = _handle_call(call_inputs, args.memory_root)
+                result = _handle_call(call_inputs, args.memory_root,
+                                      require_strict=args.require_strict)
             except Exception as exc:  # noqa: BLE001
                 _send(_ok(req_id, {
                     "content": [{"type": "text",

@@ -12,6 +12,57 @@ allowed-tools: Read, Write, Bash
 
 # Skill: Memory Keeper
 
+<!-- BEGIN SHARED:runtime-path-handoff (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+## Runtime Path Handoff (strict tasks)
+For a task explicitly scoped to strict operation by the host, apply this even
+if the environment has been lost or altered. Use the independent
+`--require-strict` flag on every supported memory entrypoint. Apply this
+contract **before any stage, delegation, memory access or tool execution**,
+including on resume. It takes precedence over legacy default-path examples
+below. A read-only reference request does not activate a workflow.
+
+1. The host supplies the exact absolute original checkout (`<SRC>`), the
+   existing task-owned memory directory (`<MEM>`), the trusted Python
+   executable (`<PY>`) and the absolute task workspace (`<WORK>`). Preserve
+   `CHIP_DESIGN_SOURCE_ROOT=<SRC>`, `CHIP_DESIGN_MEMORY_ROOT=<MEM>` and
+   `CHIP_DESIGN_MEMORY_STRICT=1` in the tool environment.
+2. Execute the following argument vector (substitute actual values; preserve
+   spaces and Unicode, do not concatenate unquoted shell paths):
+   `["<PY>", "-I", "-B", "-X", "utf8", "<SRC>/plugins/infrastructure/skills/memory-keeper/memory_root.py", "--require-strict", "--context", "--memory-root", "<MEM>"]`.
+   Require exit 0 and parse the JSON; compare `source_root`, `memory_root`,
+   `python` and `strict: true` to the supplied context. Missing configuration,
+   mismatches, missing original files or a failed resolver mean STOP, not
+   global/seed fallback. Do not initialize, migrate or seed memory implicitly.
+3. All repository references (`plugins/`, `tools/`, `docs/` and seed
+   documentation) resolve under `<SRC>`, never the domain plugin cache or
+   current working directory. Use absolute original script paths and the
+   verified interpreter; never change into the source tree to make a
+   relative memory path work. Use `<MEM>` for every live memory read/write,
+   and `<WORK>` for project state (including `design_state.json`). Keep
+   original sources read-only and use only approved task output locations.
+4. Pass the verified absolute context and task workspace to every delegated
+   agent (including both meta-pipeline dispatch directions), and propagate
+   the same environment to each subprocess. Each child independently repeats
+   the context check before acting; a prompt alone does not establish
+   environment inheritance. For memory_root.py, distill.py, experience_search.py,
+   qor_trends.py and mcp-memory.py, invoke the verified interpreter with
+   `-I -B -X utf8` and absolute script path, then pass both
+   `--require-strict --memory-root <MEM>` independently of the environment.
+   If the harness cannot supply or preserve this binding, STOP.
+   Do not launch an extra lifecycle to obtain dependencies.
+5. Optional memory MCP is allowed only with separately verified source and
+   scoped memory binding. The bundled MCP template is legacy-only unless
+   configured with the exact absolute interpreter, source script, strict flag,
+   explicit memory root and the three environment bindings above. Do not
+   register an unbound server or allow external/global memory writes in strict tasks.
+   The host must enforce isolation and ownership; this check is not a
+   filesystem sandbox. A stage requiring unapproved installation, source
+   mutation or global state is BLOCKED in this route.
+
+Non-strict upstream operation remains available under its original resolver
+contract; these strict task checks do not enable or change the default flow.
+<!-- END SHARED:runtime-path-handoff -->
+
 ## Invocation
 
 ```text
@@ -32,7 +83,7 @@ If neither `--domain` nor `--all` nor `--init` is given, prompt the user to choo
 
 Memory does **not** live at a fixed relative `memory/` path. The active root is resolved by
 `memory_root.py` (the single source of truth that `distill.py` and `tools/qor_trends.py` import),
-in this priority order:
+in this priority order (non-strict mode only):
 
 1. an explicit `--memory-root PATH` argument
 2. the `$CHIP_DESIGN_MEMORY_ROOT` environment variable
@@ -53,39 +104,54 @@ python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --init  # see
 Per-project scoping (opt-out of the central store): `export CHIP_DESIGN_MEMORY_ROOT="$PWD/memory"`
 (or pass `--memory-root ./memory` to the scripts).
 
+For isolated task runtimes, set `CHIP_DESIGN_MEMORY_STRICT=1` and set
+`CHIP_DESIGN_MEMORY_ROOT` to an existing, canonical absolute directory owned by
+that task, outside the source checkout. Also set `CHIP_DESIGN_SOURCE_ROOT` to
+that original full checkout and follow Runtime Path Handoff.
+A supplied explicit path must identify
+the same directory; relative paths, missing roots, links, reparse points,
+hardlinked files and write-probe errors are rejected. Strict resolution does
+not seed or migrate memory, and `--init` is refused. The caller must pass the
+same environment to child tools and the resolved absolute path to every agent.
+Prepare any required seed knowledge in the task's isolated directory before
+invocation; do not copy private global state. This is a filesystem preflight,
+not protection against concurrent writers or arbitrary agent/tool file access:
+the host must enforce isolation independently. Non-strict configured roots
+also fail rather than falling back when creation fails.
+
 ---
 
 ## Purpose
 
-Orchestrators write one JSON record to `memory/<domain>/experiences.jsonl` after every run.
+Orchestrators write one JSON record to `<MEM>/<domain>/experiences.jsonl` after every run.
 Over time those records accumulate issue descriptions, applied fixes, metric ranges, and
 tool-flag observations. This skill reads that evidence and merges the new learnings into
-`memory/<domain>/knowledge.md` — the Tier-2 summary that every orchestrator reads at session
+`<MEM>/<domain>/knowledge.md` — the Tier-2 summary that every orchestrator reads at session
 start. Without periodic distillation, knowledge.md drifts stale while the evidence log grows.
 
 ---
 
 ## Domains
 
-Valid domain names match the subdirectories under `memory/`:
+Valid domain names match the original seed subdirectories under `<SRC>/memory/`:
 
 | Domain | JSONL path |
 |--------|-----------|
-| `architecture` | `memory/architecture/experiences.jsonl` |
-| `compiler` | `memory/compiler/experiences.jsonl` |
-| `dft` | `memory/dft/experiences.jsonl` |
-| `firmware` | `memory/firmware/experiences.jsonl` |
-| `formal` | `memory/formal/experiences.jsonl` |
-| `fpga` | `memory/fpga/experiences.jsonl` |
-| `hls` | `memory/hls/experiences.jsonl` |
-| `infrastructure` | `memory/infrastructure/experiences.jsonl` (opt-in; env-keyed) |
-| `memory-ip` | `memory/memory-ip/experiences.jsonl` |
-| `pd` | `memory/pd/experiences.jsonl` |
-| `rtl-design` | `memory/rtl-design/experiences.jsonl` |
-| `soc` | `memory/soc/experiences.jsonl` |
-| `sta` | `memory/sta/experiences.jsonl` |
-| `synthesis` | `memory/synthesis/experiences.jsonl` |
-| `verification` | `memory/verification/experiences.jsonl` |
+| `architecture` | `<MEM>/architecture/experiences.jsonl` |
+| `compiler` | `<MEM>/compiler/experiences.jsonl` |
+| `dft` | `<MEM>/dft/experiences.jsonl` |
+| `firmware` | `<MEM>/firmware/experiences.jsonl` |
+| `formal` | `<MEM>/formal/experiences.jsonl` |
+| `fpga` | `<MEM>/fpga/experiences.jsonl` |
+| `hls` | `<MEM>/hls/experiences.jsonl` |
+| `infrastructure` | `<MEM>/infrastructure/experiences.jsonl` (opt-in; env-keyed) |
+| `memory-ip` | `<MEM>/memory-ip/experiences.jsonl` |
+| `pd` | `<MEM>/pd/experiences.jsonl` |
+| `rtl-design` | `<MEM>/rtl-design/experiences.jsonl` |
+| `soc` | `<MEM>/soc/experiences.jsonl` |
+| `sta` | `<MEM>/sta/experiences.jsonl` |
+| `synthesis` | `<MEM>/synthesis/experiences.jsonl` |
+| `verification` | `<MEM>/verification/experiences.jsonl` |
 
 ---
 
@@ -93,7 +159,7 @@ Valid domain names match the subdirectories under `memory/`:
 
 ### Domain Rules
 
-1. Read `memory/<domain>/experiences.jsonl` (one JSON object per line).
+1. Read `<MEM>/<domain>/experiences.jsonl` (one JSON object per line).
 2. Count valid records. If count < `--min-records` (default 5), print a skip notice and
    stop — not enough signal to distil.
 3. If the file does not exist or is empty, skip with the same notice.
@@ -134,7 +200,7 @@ Structured summary object (in-memory) passed to `distil_knowledge`:
 
 ### Domain Rules
 
-1. Read the **existing** `memory/<domain>/knowledge.md` in full.
+1. Read the **existing** `<MEM>/<domain>/knowledge.md` in full.
 2. Using the structured summary from `load_experiences`, identify new evidence that is
    **not already captured** in the current knowledge.md:
    - New issue/fix pairs not yet present under **Known Failure Patterns**
@@ -152,7 +218,7 @@ Structured summary object (in-memory) passed to `distil_knowledge`:
 6. Update the `## Notes` section with a distillation timestamp:
    `_Last distilled: <ISO-8601 date> from <n> experience records._`
    Replace any previous such line.
-7. Write the updated content back to `memory/<domain>/knowledge.md`.
+7. Write the updated content back to `<MEM>/<domain>/knowledge.md`.
 
 ### Merge Policy
 
@@ -172,7 +238,7 @@ Structured summary object (in-memory) passed to `distil_knowledge`:
 
 ### Output Required
 
-- Updated `memory/<domain>/knowledge.md`
+- Updated `<MEM>/<domain>/knowledge.md`
 - Console summary: how many new entries were added per section, and how many existing
   entries were annotated or corrected
 
@@ -197,7 +263,7 @@ availability.
    Signoff rate:  <pct>%
    New entries:   +<k> Known Failure Patterns, +<j> Successful Tool Flags, +<i> PDK Quirks
    Annotations:   <m> existing entries updated
-   knowledge.md:  memory/<domain>/knowledge.md  [updated]
+   knowledge.md:  <MEM>/<domain>/knowledge.md  [updated]
    ```
 2. If `--all` was used, print a summary table across all processed domains.
 3. If any domain was skipped (too few records), list them with their current record count.

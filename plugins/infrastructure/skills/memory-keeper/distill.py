@@ -17,6 +17,7 @@ Exit codes:
 """
 
 import argparse
+import importlib.util
 import json
 import os
 import statistics
@@ -24,10 +25,30 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-# Resolve the memory root via the shared single-source-of-truth resolver that
-# lives alongside this script, so writers and readers agree on the location.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from memory_root import resolve_memory_root  # noqa: E402
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+# Check the calling script's source before importing any repository dependency.
+# Do not rely on a resolver imported from an unverified cache to do this check.
+if (("__main__" == __name__ and "--require-strict" in sys.argv[1:])
+        or "CHIP_DESIGN_SOURCE_ROOT" in os.environ
+        or os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0") != "0"):
+    if os.environ.get("CHIP_DESIGN_MEMORY_STRICT") != "1":
+        raise SystemExit("Strict binding requires CHIP_DESIGN_MEMORY_STRICT=1")
+    if os.environ.get("CHIP_DESIGN_SOURCE_ROOT") is None:
+        raise SystemExit("Strict mode requires CHIP_DESIGN_SOURCE_ROOT")
+    if Path(os.environ["CHIP_DESIGN_SOURCE_ROOT"]) != REPO_ROOT:
+        raise SystemExit("CHIP_DESIGN_SOURCE_ROOT differs from the original tool source")
+    if not os.environ.get("CHIP_DESIGN_MEMORY_ROOT"):
+        raise SystemExit("Strict mode requires CHIP_DESIGN_MEMORY_ROOT")
+    sys.dont_write_bytecode = True
+
+# Resolve using the original sibling script, not a sys.path or sys.modules alias.
+_resolver = Path(__file__).resolve().with_name("memory_root.py")
+_spec = importlib.util.spec_from_file_location("memory_root", _resolver)
+_memory = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_memory)
+resolve_memory_root = _memory.resolve_memory_root
+strict_mode = _memory.strict_mode
 
 VALID_DOMAINS = [
     "architecture",
@@ -71,6 +92,11 @@ METRIC_FIELDS = {
 
 
 def load_records(jsonl_path: Path) -> list[dict]:
+    if strict_mode():
+        root = resolve_memory_root(create=False, seed=False)
+        if not any(jsonl_path == root / domain / "experiences.jsonl"
+                   for domain in VALID_DOMAINS):
+            raise ValueError("Record path differs from strict scope")
     records = []
     malformed = 0
     if not jsonl_path.exists():
@@ -167,7 +193,8 @@ def extract_tool_flag_candidates(records: list[dict]) -> list[str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Distil experiences.jsonl for a domain")
+    parser = argparse.ArgumentParser(description="Distil experiences.jsonl for a domain",
+                                     allow_abbrev=False)
     parser.add_argument("domain", choices=VALID_DOMAINS, help="Domain name")
     parser.add_argument(
         "--min-records",
@@ -182,11 +209,13 @@ def main() -> None:
         metavar="PATH",
         help="Path to the memory/ directory (default: auto-detect from script location)",
     )
+    parser.add_argument("--require-strict", action="store_true")
     args = parser.parse_args()
 
-    # Resolve memory root: --memory-root > $CHIP_DESIGN_MEMORY_ROOT > central
-    # XDG default > in-repo seed (see memory_root.resolve_memory_root).
-    memory_root = resolve_memory_root(args.memory_root)
+    try:
+        memory_root = resolve_memory_root(args.memory_root, require_strict=args.require_strict)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
     jsonl_path = memory_root / args.domain / "experiences.jsonl"
 
