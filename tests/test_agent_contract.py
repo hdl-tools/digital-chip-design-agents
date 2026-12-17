@@ -2613,6 +2613,43 @@ def test_questa_cdc_runs_under_qverify():
 def test_turn_budget_fits_the_loops_described(plugin, agent, floor):
     assert _max_turns(REPO_ROOT / "plugins" / plugin / "agents" / agent) >= floor
 # ---------------------------------------------------------------------------
+# #159: DFT order and sign-off
+# ---------------------------------------------------------------------------
+
+DFT_AGENT = REPO_ROOT / "plugins/dft/agents/dft-orchestrator.md"
+DFT_SKILL = REPO_ROOT / "plugins/dft/skills/dft/SKILL.md"
+DFT_ORDER = ["dft_architecture", "bist_insertion", "jtag_setup", "scan_insertion", "atpg", "dft_signoff"]
+
+
+def test_dft_inserts_bist_and_jtag_before_scan_and_atpg():
+    assert _stage_sequence(_read(DFT_AGENT)) == DFT_ORDER
+    assert " → ".join(DFT_ORDER) in _read(REPO_ROOT / "docs/DFT_Flow.md")
+    skill = _read(DFT_SKILL)
+    positions = [skill.index(f"## Stage: {s}\n") for s in DFT_ORDER]
+    assert positions == sorted(positions), "skill stage sections are out of order"
+
+
+def test_dft_reruns_atpg_after_any_later_netlist_change():
+    rules = _read(DFT_AGENT).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "Any netlist change after `atpg`" in rules
+    assert "re-runs `scan_insertion` and `atpg`" in rules
+    assert "transition coverage < target" in rules
+
+
+def test_dft_signoff_matches_the_skill():
+    criteria = _read(DFT_AGENT).split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0]
+    assert ">= 99.0" not in criteria
+    for needle in ("constraints.dft.saf_coverage_pct", "constraints.dft.transition_coverage_pct",
+                   "good_machine_sim_failures: 0", "lec_vs_pre_dft", "patterns_on_final_netlist",
+                   "constraints.dft.mbist_coverage_pct"):
+        assert needle in criteria, needle
+
+
+def test_dft_keeps_csrs_on_chains_and_one_compression_rule():
+    skill = _read(DFT_SKILL)
+    assert "Exclude from scan: memory-mapped registers" not in skill
+    assert "> 1M FFs" not in skill
+    assert "Control and status registers (memory-mapped registers) are ordinary flops" in skill
 # #157: equivalence checking
 # ---------------------------------------------------------------------------
 
