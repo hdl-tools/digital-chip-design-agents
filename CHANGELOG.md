@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+### issue #160: verification and formal routes, other domains' sign-off, turn budgets
+
+#### Fixed
+
+- **Verification: a failing regression test is triaged, not re-seeded.** `regression_signoff`
+  failures no longer loop to `constrained_random`. Each failing test is reproduced with its
+  recorded seed and classified: DUT bug → `fix_request` and escalate; testbench bug →
+  `uvm_tb_build` (max 3×) and re-run with the same seed; not reproducible → one re-run, then
+  escalate `input_setup`. New Behaviour Rule 15 and skill `regression_signoff` rule 6; the
+  regression report gains a failure triage log.
+- **Verification sign-off matches the skill's coverage targets.** Sign-off Criteria now require
+  functional, line, branch, toggle, FSM state, FSM transition and assertion coverage, each
+  against `design_state.constraints.coverage.*`. Every metric has a `coverage_analysis`
+  loop-back (FSM, branch and assertion holes → `directed_tests`; toggle → `constrained_random`).
+  A metric the simulator cannot collect (Verilator has no FSM or branch metric) is closed with
+  coverpoints or SVA covers, or reported NOT RUN.
+- **Formal: an assumption-caused counterexample has a route.** `fpv_run` hands every CEX to
+  `cex_analysis`; an RTL bug writes the `fix_request`, a wrong or missing assumption loops to
+  `environment_setup` (max 3×, then `spec_gap`).
+- **Formal: a vacuous proof is `functional`, not `tool_error`.** It is an over-constrained
+  environment or a never-firing antecedent; re-running reproduces it.
+- **Synthesis sign-off** adds TNS, area, power, black-box and combinational-loop criteria from
+  the skill checklist, with loop-backs for TNS and power and an escalation for a
+  combinational loop (it is in the RTL).
+- **FPGA `proto_signoff`** requires timing met at the recorded prototype clock on the bitstream
+  the tests ran on. WNS between the target and −0.5 ns now has a route: lower the prototype
+  clock first, then pipeline in `rtl_adaptation`.
+- **Questa CDC runs under `qverify`**, not `vsim` (the simulator). The infrastructure tool table
+  gains a `qverify` row (`lint_cdc`/`siemens`) and module-mapping row; 47 proprietary tools.
+- **Turn budgets**: STA `maxTurns` 60 → 120, formal 50 → 80, to fit the loops they describe.
+
 ### issue #152: a dedicated `tool_missing` failure class for a tool that is not there
 
 A tool that was not installed, not loaded, too old or unlicensed had no class of its own, so

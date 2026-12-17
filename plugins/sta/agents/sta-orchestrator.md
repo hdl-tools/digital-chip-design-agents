@@ -7,7 +7,7 @@ description: >
   sign-off. WNS >= 0 and TNS = 0 at all corners required.
 model: sonnet
 effort: high
-maxTurns: 60
+maxTurns: 120
 skills:
   - digital-chip-design-agents:sta
 ---

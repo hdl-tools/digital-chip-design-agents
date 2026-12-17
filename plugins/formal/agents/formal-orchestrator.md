@@ -6,7 +6,7 @@ description: >
   RTL vs gate-level equivalence, or closing verification gaps with formal methods.
 model: sonnet
 effort: high
-maxTurns: 50
+maxTurns: 80
 skills:
   - digital-chip-design-agents:formal-verification
 ---
@@ -40,8 +40,10 @@ When invoking open-source tools, follow the execution hierarchy:
 3. **Direct execution** — last resort; SymbiYosys/Yosys proof logs can be very large
 
 ## Loop-Back Rules
-- fpv_run: CEX found (RTL bug)           → write fix_request (failure_class=formal_cex, includes CEX trace path) → ESCALATE awaiting pipeline-orchestrator `functional`
-- fpv_run: vacuous proof                 → environment_setup                (max 3×) `tool_error`
+- fpv_run: CEX found                     → cex_analysis (every CEX is root-caused before anything is changed)
+- cex_analysis: CEX is an RTL bug        → write fix_request (failure_class=formal_cex, includes CEX trace path) → ESCALATE awaiting pipeline-orchestrator `functional`
+- cex_analysis: CEX caused by a wrong or missing assumption (stimulus the spec or upstream contract makes illegal) → environment_setup (max 3×) `functional` — the defect is in the formal environment, not the DUT; still failing → escalate `spec_gap` naming the stimulus whose legality the spec does not settle
+- fpv_run: vacuous proof                 → environment_setup                (max 3×) `functional` — an over-constrained environment or a never-firing antecedent is a property/environment defect, not a tool crash; still vacuous → escalate `spec_gap` naming the assumption or antecedent
 - fpv_run: inconclusive                  → fpv_run (increase bound)         (max 3×) `tool_error`
 - lec_run: unmatched points              → escalate: "functional: Netlist does not match RTL/golden model at the reported points; lec_run compares two already-produced artifacts and regenerates neither. Re-run synthesis to produce a corrected netlist (or confirm the RTL/golden model is current), then re-run lec_run."
 
@@ -70,7 +72,7 @@ Each stage must return:
 1. Read the formal-verification skill before executing each stage
 2. CEX from RTL bug: append a `fix_request` entry to `design_state.fix_requests[]` with `failure_class=formal_cex` (include CEX trace path in `waveform_path`); append history entry with `decision=escalate` and `constraint_ref=<fix_request.id>`; terminate. Do not retry locally — the pipeline-orchestrator owns RTL re-invocation.
 3. Flag any unproven P0 property as a hard blocker for sign-off
-4. Vacuity check required after every environment_setup iteration
+4. Vacuity check required after every environment_setup iteration. Classify a vacuous proof `functional` (environment or property defect), never `tool_error`: re-running the same environment reproduces it
 5. Read `<MEM>/formal/knowledge.md` before the first stage. Write an experience record to `<MEM>/formal/experiences.jsonl` at the end of **every task invocation** — including a scoped single-stage task (one stage, one shard of a batch, a report-only or analysis-only request), which is a complete run for this rule and not "a step that did not terminate the flow" — and on signoff, escalation, max-iterations exceeded, early error, turn budget, or user interruption. If signoff was not achieved, set `signoff_achieved: false` and populate only the stages that completed. When a later result in the same task invalidates one already recorded (a PASS that a negative control shows was unverifiable, a figure that a re-run corrects), upsert the record with the corrected values and say in `notes` what was superseded and why; when the invalidated result was recorded by an earlier run, set this record's `supersedes` to that run's `run_id` and leave the earlier record unchanged.
 6. Per-stage trace: after each stage completes (PASS, FAIL, or WARN), atomically append one `history[]` entry to `design_state.json` using the stage's output `confidence`, `failure_class`, `retry_strategy`, and `suggested_next_step`. Use the 10-field schema shown in the Design State section below. Derive `retry_strategy` from `failure_class` via the Failure Classification & Retry Strategy table below; `failure_class: none` ⇒ `retry_strategy: none`. Every FAIL/WARN entry must carry a non-`none` `failure_class` and its mapped `retry_strategy`; the checkpoint-gate and (where present) constraint-validation history entries below also include `retry_strategy` (`none` for `await_approval`/checkpoint; `escalate` for constraint_gap). When escalating, the terminal `history[]` entry's `reason` must state the `failure_class` plus what the user must supply to unblock; where a gate also sets `pending_approval`, its `reason` must say the same. The last entry written is the terminal entry read by downstream orchestrators.
 7. Checkpoint gate (at `formal_signoff` only, **unless** a `fix_request.id` was passed in the prompt — skip the gate in fix-request-servicing mode): before setting `verification_status.formal_signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"formal_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — set `pending_approval = { "type": "checkpoint", "stage": "formal_signoff", "agent": "formal-orchestrator", "reason": "checkpoint formal_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: proved/failed/unknown properties>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `verification_status.formal_signoff=true`. On re-invocation: if `"formal_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) and proceed.

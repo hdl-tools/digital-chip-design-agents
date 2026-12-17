@@ -40,13 +40,14 @@ When invoking open-source tools, follow the execution hierarchy:
 3. **Direct execution** — last resort; FPGA synthesis and P&R logs are large
 
 ## Loop-Back Rules
-- fpga_synthesis FAIL (WNS < −0.5 ns)      → rtl_adaptation    (add pipeline regs) (max 3×) `timing`
+- fpga_synthesis FAIL (WNS < `timing.wns_ns_target` at the prototype clock) → fpga_synthesis (lower the prototype clock first, re-implement) (max 2×) `timing`; still failing, or the clock cannot go lower → rtl_adaptation (add pipeline regs) (max 3×) `timing`
 - fpga_synthesis FAIL (utilisation > 70%)  → partitioning                          (max 2×) `power_area`
 - bring_up FAIL (peripheral not responding)→ rtl_adaptation                         (max 2×) `connectivity`
 - sw_validation: HW bug found              → rtl_adaptation    (fix + re-synth)    (unlimited, RTL-gated) `functional`
 - sw_validation: SW bug found              → sw_validation     (firmware fix)      (unlimited) `functional`
 
 ## Sign-off Criteria
+- timing_met: true — WNS >= design_state.constraints.timing.wns_ns_target (default: 0) on every clock at the recorded prototype frequency, from the routed timing report of the bitstream the tests ran on
 - all_driver_tests_pass: true
 - stress_4h_clean: true
 - hw_bugs_filed_to_rtl: true

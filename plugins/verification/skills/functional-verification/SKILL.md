@@ -596,8 +596,8 @@ for that simulator, never as 0 % and never as a coverage FAIL.
 When the user asks to **review** coverage holes rather than close them (`coverage_mode:
 report_only`, set by the orchestrator per its Behaviour Rule 14):
 1. Collect, merge and report as above; do **not** write tests, constraints or waivers, and do not
-   take the `coverage_analysis` loop-backs (line < 95 % → `directed_tests`, functional < 100 % →
-   `constrained_random`) — the stage result is the report
+   take the `coverage_analysis` loop-backs (functional and toggle → `constrained_random`; line,
+   branch, FSM and assertion → `directed_tests`) — the stage result is the report
 2. Rank the holes, highest first: FSM states and transitions never reached; error, `default` and
    illegal-state branches; reset, flush and abort paths; CDC and synchroniser paths; then other
    branches, conditions, toggles and lines. Within a class, rank by the size of the uncovered block
@@ -696,6 +696,14 @@ report_only`, set by the orchestrator per its Behaviour Rule 14):
    there is none, wait with one bounded blocking command per turn
    (`timeout 1800 bash -c 'while ! test -s <results.xml>; do sleep 30; done'`), never repeated
    short status polls. A ~24-suite smoke exhausted an 80-turn budget through polling
+6. **Triage every failure before any re-run.** A failing test is a bug, never a reason for more
+   seeds. Reproduce it with its recorded seed and command, then classify it: **DUT bug** — write a
+   `fix_request` and escalate (orchestrator Behaviour Rule 4); **testbench bug** (checker,
+   scoreboard, reference model, sequence, or a constraint that produced illegal stimulus) — fix it
+   at `uvm_tb_build` and re-run that test with the same seed before the full regression; **not
+   reproducible** — re-run once, then escalate with the seed, command and log that could not be
+   replayed. A failure waived as a known bug names its open `fix_request` id; any other waiver is
+   an unexplained failure
 
 ### Pass Criteria
 - 0 simulation failures (excluding waived known bugs)
@@ -712,6 +720,7 @@ report_only`, set by the orchestrator per its Behaviour Rule 14):
 
 ### Output Required
 - Regression pass/fail report (per simulator, per shard, from `results.xml`)
+- Failure triage log: each failing test, seed, class (DUT / testbench / not reproducible), evidence, owner
 - Final merged coverage report
 - Open bug list
 - Sign-off checklist

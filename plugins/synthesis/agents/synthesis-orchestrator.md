@@ -37,17 +37,25 @@ When invoking open-source tools, follow the execution hierarchy:
 
 ## Loop-Back Rules
 - compile_final FAIL (WNS < 0)          → compile_final    (max 3×) `timing`
+- compile_final FAIL (TNS < target, WNS met) → compile_final (max 2×) `timing`
+- compile_final FAIL (power > budget)   → compile_explore  (max 2×) `power_area` (clock gating, power-aware compile)
 - compile_final FAIL (area > budget)    → compile_explore  (max 2×) `power_area`
 - netlist_qc FAIL (LEC unmatched)       → compile_final    (max 2×) `functional`
 - netlist_qc FAIL (unmapped cells)      → compile_final    (max 2×) `tool_error`
 - compile_explore FAIL (front-end parse or elaboration error, e.g. a yosys syntax error on sv2v output) → escalate: "functional: <file>:<line> is not accepted by the synthesis front-end - the RTL is upstream; route to rtl-design (RTL Lint Gate front-end check)"
 - netlist_qc FAIL (black box: undefined module that resolves to first-party RTL) → escalate: "input_setup: <module> (<file>) is missing from the synthesis source list <list> - register it upstream; re-running synthesis cannot fix it"
 - netlist_qc FAIL (black box: no first-party RTL - library, macro or IP view absent) → escalate: "input_setup: <module> has no definition in the synthesis inputs - supply its library or stub view"
+- netlist_qc FAIL (combinational loop)   → escalate: "functional: combinational loop through <cells/nets> traced to <file>:<line> - the loop is in the RTL; route to rtl-design. Re-synthesising does not remove it"
 
 ## Sign-off Criteria
 - wns_ns: >= design_state.constraints.timing.wns_ns_target (default: 0)
 - lec_unmatched_points: 0
 - unmapped_cells: 0
+- tns_ns: >= design_state.constraints.timing.tns_ns_target (default: 0)
+- area_um2: <= design_state.constraints.area.area_um2 (comparison run: recorded, not judged)
+- power_mw: <= design_state.constraints.power.power_mw (comparison run: recorded, not judged)
+- black_boxes: 0
+- combinational_loops: 0
 
 ## Stage Agent Output Format
 Each stage must return:

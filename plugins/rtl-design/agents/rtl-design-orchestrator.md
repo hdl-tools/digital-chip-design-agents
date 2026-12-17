@@ -33,7 +33,7 @@ plan and `rtl_coding` edits only the modules it names.
 ### Proprietary
 - Synopsys SpyGlass (`spyglass`, dialect `synopsys`)
 - Cadence JasperGold CDC (`jg`, dialect `cadence`)
-- Siemens Questa CDC (`vsim`, dialect `siemens`)
+- Siemens Questa CDC (`qverify`, dialect `siemens`) — batch `qverify -c -do <script>` running `cdc run`; `vsim` is the simulator and does not run CDC
 
 ### MCP Preference
 When invoking open-source tools, follow the execution hierarchy:

@@ -33,7 +33,7 @@ tool_discovery → module_discovery → tool_installation → wrapper_deployment
 - xschem (`xschem`), GTKWave (`gtkwave`), uv (`uv`)
 
 ### Proprietary (detect only — never install)
-46 proprietary tools are tracked (full table with commands and probes: infrastructure
+47 proprietary tools are tracked (full table with commands and probes: infrastructure
 skill, "Proprietary" section). Grouped by `role` here because that is the unit a
 dialect-conflict WARN fires on — same `role`, different `dialect` is not a substitutable
 menu; a command line built for one dialect is not valid for another of the same role.
