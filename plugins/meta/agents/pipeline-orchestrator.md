@@ -130,7 +130,7 @@ with a warning rather than dispatching a duplicate.
 For each open `fix_request` (process one at a time, earliest `created_at` first; if equal, use array order):
 1. Increment `cross_domain_iteration_count` in `design_state.json` (atomic RMW).
 2. Check the cap: if `cross_domain_iteration_count >= max_cross_domain_iterations` (from `pipeline_config.max_cross_domain_iterations`, default 3), proceed directly to `signoff_or_escalate` (escalation branch).
-2a. Divergence check: if the incoming open `fix_request` has the same `suspected_rtl.module` AND `summary` (or the same `property_or_assertion` for `failure_class=formal_cex`) as any entry with `status=fixed` **and `session_id` equal to the current `pipeline_session_id`** in `fix_requests[]`, the prior fix did not hold within this session. Write `pending_approval` with `reason="divergence detected — same failure recurred after prior fix"` and `fix_request_id=<id>`, append a history entry with `decision=escalate`, and proceed directly to `signoff_or_escalate` (escalation branch) without dispatching RTL.
+2a. Divergence check: if the incoming open `fix_request` has the same `suspected_rtl.module` AND `summary` (or the same `property_or_assertion` for `failure_class=formal_cex`) as any entry with `status=fixed` **and `session_id` equal to the current `pipeline_session_id`** in `fix_requests[]`, the prior fix did not hold within this session. Do not dispatch RTL and do not write `design_state.json` here: proceed directly to `signoff_or_escalate` (escalation branch) with `reason="divergence detected — same failure recurred after prior fix"` and `fix_request_id=<id>`. That branch makes the one write — `pending_approval` with `type: "escalation"` and the single `decision=escalate` history entry (`failure_class: "functional"`).
 3. Spawn the RTL orchestrator via the Agent tool with `subagent_type: chip-design-rtl:rtl-design-orchestrator`.
    Pass the `fix_request.id` in the prompt so the child locates its work item.
 4. The RTL orchestrator runs to completion (synchronous — block until done).
@@ -615,7 +615,7 @@ Atomic read-modify-write of `design_state.json`:
 7b. Replay chain only: `refinement_replay` (every stage that moves it), `arch_refinement_iteration_count` (see Counter lifecycle under `dispatch_architecture`), and `pending_approval` (cleared at `start_replay`).
 8. On success: remove resolved entries (`session_id = pipeline_session_id`, `status=fixed|abandoned`) from `fix_requests[]` and append them to `archive_fix_requests[]`.
 9. Append one entry to `history[]`.
-10. Write to `design_state.tmp`, then rename to `design_state.json`.
+10. Write to a unique temp file (`design_state.<pid>.<uuid>.tmp`), then rename it to `design_state.json`. Hold an exclusive lock (e.g. flock on `design_state.json.lock`) from the read in step 1 until this rename completes, so that concurrent orchestrators cannot lose each other's updates. Every other write to `design_state.json` this file describes (per-stage `history[]` appends, gates) takes the same lock and temp-file path.
 
 History entry to append (at `signoff_or_escalate`, `refinement_handoff` and each replay-chain stage named below — the internal
 loop back to `dispatch_to_producer` in `check_iteration_cap` writes no history entry of its
@@ -631,6 +631,7 @@ own, so `decision` never needs a `loop_back` value here):
   "retry_strategy": "none | regenerate | refine | escalate",
   "suggested_next_step": "proceed | loop_back_to:<stage> | retry_stage | escalate | abandon",
   "reason": "<convergence or escalation summary>",
-  "constraint_ref": "<last fix_request.id processed>"
+  "constraint_ref": "<dot-path constraint key the stage judged, e.g. clock.clk_mhz, or null>"
 }
 ```
+`constraint_ref` names a key under `constraints` (the refinement's or the replay chain's `constraint_ref` at refinement and replay-chain stages); it is never a `fix_request` id. A `fix_request` loop judges no constraint: set it to `null` and name the `fix_request.id` in `reason`.
