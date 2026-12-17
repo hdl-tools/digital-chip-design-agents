@@ -40,13 +40,39 @@ simulator_portability → coverage_analysis → regression_signoff
 
 ### MCP Preference
 When invoking open-source tools, follow the execution hierarchy:
-1. **MCP server** — use `verilator` MCP if active in `.claude/settings.json` (lowest context overhead)
+1. **MCP server** — use `verilator` MCP if that server is connected (registered in the project's `.mcp.json` or with `claude mcp add`) (lowest context overhead)
 2. **Wrapper script** — `wrap-verilator-sim.sh` (structured JSON with coverage and pass/fail)
 3. **Direct execution** — last resort; simulation logs and coverage data are very large
 
 Proprietary simulators and coverage tools have no MCP server; call their wrappers directly:
 `wrap-vcs-compile.sh`, `wrap-xrun-compile.sh` (compile), `wrap-cocotb-results.sh` (pass/fail of
 any cocotb run, from `results.xml`), `wrap-urg.sh` and `wrap-imc.sh` (coverage merge/report).
+
+<!-- BEGIN SHARED:wrapper-location (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+### Wrapper and MCP Location
+Wrapper and MCP paths in this file (`plugins/infrastructure/tools/…`,
+`plugins/infrastructure/mcp/…`) are repo-relative: they exist only in a checkout of this
+repository. Resolve the tools directory once at session start — the checkout, then the Claude
+Code plugin cache, then the runtime tree every installer writes:
+
+```bash
+T=plugins/infrastructure/tools
+[ -d "$T" ] || T=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/tools 2>/dev/null | sort -V | tail -1)
+[ -n "$T" ] || T="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/runtime/plugins/infrastructure/tools"
+[ -d "$T" ] && echo "$T"
+```
+
+Run each wrapper this file names as `$T/wrap-<tool>.sh`. If none of the three directories
+exists, the wrapper tier is unavailable: say so once in the report, naming the paths tried and
+the fix (re-run the installer), and use direct execution. A missing wrapper directory is not a
+missing tool — never record it as `tool_missing`.
+
+An MCP server counts as available only when it is connected in this session. Claude Code reads
+MCP servers from the project's `.mcp.json` or from `claude mcp add` — not from
+`.claude/settings.json`. Ready-to-register configs, with paths filled in, are in
+`<data>/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/`. Never register a server
+yourself; tell the user which one would help.
+<!-- END SHARED:wrapper-location -->
 
 ## Loop-Back Rules
 - uvm_tb_build FAIL (build errors)                  → uvm_tb_build       (max 3×) `tool_error`
