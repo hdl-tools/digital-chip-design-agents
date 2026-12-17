@@ -61,6 +61,8 @@ placed/routed, prefer:
 - timing_optimization FAIL (ECO > 2% cells)   → routing               (max 1×) `power_area`
 - signoff FAIL (timing)                        → timing_optimization   (max 2×) `timing`
 - signoff FAIL (DRC/LVS)                       → routing               (max 2×) `drc_lvs`
+- signoff FAIL (post-route LEC non-equivalent)  → the stage that last changed the logic (timing_optimization ECO, power_optimization) (max 1×) `functional`; still non-equivalent → escalate naming the points
+- signoff FAIL (post-route LEC unmatched)       → escalate `input_setup` (scan-reorder or ECO mapping information missing from the compare)
 - signoff FAIL (power/EM)                      → power_optimization    (max 1×) `power_area`
 - extraction FAIL (tech file, layer map or corner mapping does not match the PDK stack; unannotated nets above 1 %) → escalate `input_setup` (the extractor ran correctly on the wrong inputs; re-running reproduces it)
 - extraction FAIL (parasitics file missing, stale or empty)  → extraction (max 1×) `tool_error`
@@ -74,6 +76,7 @@ placed/routed, prefer:
 - setup_wns_ns: >= design_state.constraints.timing.wns_ns_target (default: 0)
 - hold_wns_ps: >= design_state.constraints.timing.hold_ps_target * 1000 (default: 0 ps → 0 ns)
 - setup_tns_ps: <= design_state.constraints.timing.tns_ns_target * 1000 (default: 0 ns → 0 ps)
+- post_route_lec: 0 non-equivalent, 0 aborted, 0 unmatched points — the final logical netlist against the netlist PD received (post-DFT), run in scan-aware mode or with scan reordering recognised; CTS, scan reordering, timing ECOs and any logic-changing power optimisation all change the netlist
 - drc_violations: 0
 - lvs_errors: 0
 - antenna_violations: 0

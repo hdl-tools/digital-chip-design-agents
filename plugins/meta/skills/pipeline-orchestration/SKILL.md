@@ -589,7 +589,7 @@ fields are optional, so `format_version` stays `"1.5"`. Example states:
 
 - Formal property-bug routing: `failure_class=formal_cex` with `suspected_owner=formal`
   would route to the formal orchestrator instead of RTL. Not implemented in V1.
-- **LEC unmatched-points loop**: `lec_run: unmatched points` in `formal-orchestrator.md` is intentionally **not** connected to the fix_request protocol in V1. LEC failures are netlist↔RTL mismatches introduced at synthesis — the correct consumer is `synthesis-orchestrator`, not `rtl-design-orchestrator`. Deferred to V2.
+- **LEC routing**: `lec_run` results in `formal-orchestrator.md` are intentionally **not** connected to the fix_request protocol in V1. Non-equivalent points are netlist↔RTL mismatches introduced at synthesis (or by a PD change) — the correct consumer is `synthesis-orchestrator` (or PD), not `rtl-design-orchestrator`; unmatched points are an LEC setup problem with no consumer outside the compare. Deferred to V2.
 
 ## QoR Metrics
 

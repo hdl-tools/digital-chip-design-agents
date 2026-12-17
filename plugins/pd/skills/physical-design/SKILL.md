@@ -302,7 +302,10 @@ Resume from step: `openlane --from <step_name> <config.json>`
 ## Stage: power_optimization
 
 ### Domain Rules
-1. Dynamic: clock gating insertion, operand isolation, multi-Vt swapping
+1. Dynamic: multi-Vt swapping, resizing and other function-preserving changes. Clock-gating
+   insertion and operand isolation change the logic: they belong in synthesis (or in PD
+   before routing). Any such change here requires a post-change equivalence check against
+   the pre-change netlist before the stage passes
 2. Leakage: swap non-critical cells to HVT; verify timing after each batch
 3. Power domains: validate UPF (isolation, level-shifters, retention regs)
 4. Voltage islands: verify IR drop per domain
@@ -391,6 +394,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 | EM violations | = 0 (or recorded as not checked, which blocks sign-off) |
 | Total power | ≤ `design_state.constraints.power.power_mw` when set; recorded only in a comparison run |
 | Metal density | Within foundry window |
+| Post-route LEC | Final logical netlist vs the netlist PD received (post-DFT): 0 non-equivalent, 0 aborted, 0 unmatched (physical-only cells — fillers, decaps, diodes, tap cells — excluded or black-boxed identically and listed) |
 
 Timing and power in this table come from the signoff STA/power engine on parasitics from
 `extraction`, not from the implementation tool's internal estimate. When flows from different

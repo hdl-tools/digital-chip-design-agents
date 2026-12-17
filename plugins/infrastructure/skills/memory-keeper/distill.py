@@ -64,7 +64,7 @@ METRIC_FIELDS = {
     "soc": ["ip_blocks_integrated", "memory_map_conflicts"],
     "sta": ["setup_wns_ns", "hold_wns_ns", "tns_ns", "failing_paths", "power_mw", "runtime_s",
             "peak_rss_gb"],
-    "synthesis": ["wns_ns", "tns_ns", "cells", "area_um2", "lec_unmatched", "power_mw", "runtime_s",
+    "synthesis": ["wns_ns", "tns_ns", "cells", "area_um2", "lec_unmatched", "lec_non_equivalent", "lec_aborted", "power_mw", "runtime_s",
                   "peak_rss_gb"],
     "verification": ["functional_coverage_pct", "regression_failures", "assertions_triggered"],
 }

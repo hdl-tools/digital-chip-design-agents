@@ -267,11 +267,16 @@ When used inside OpenROAD Flow Scripts (ORFS) or LibreLane, the Yosys log appear
 ### LEC Requirements
 - Golden: RTL (post-lint, post-CDC-clean)
 - Revised: gate-level netlist
-- Result: all points EQUIVALENT
-- Any UNMATCHED point: must be resolved before PD
+- Guidance: read this run's SVF (DC/Fusion) or guide files (Genus `write_do_lec`) — without them
+  merged and constant registers show up as unmatched
+- Result: 0 non-equivalent, 0 aborted and 0 unmatched points, each reported separately
+- Non-equivalent: a real mismatch — re-compile once, then escalate with the points
+- Aborted: re-run with more effort or a partitioned compare; never counted as equivalent
+- Unmatched: a mapping/setup problem — fix the guidance, never re-compile for it; resolve
+  before PD
 
 ### QoR Metrics to Evaluate
-- LEC: 100% EQUIVALENT
+- LEC: 0 non-equivalent, 0 aborted, 0 unmatched
 - No black boxes
 - No combinational loops
 - Scan chain integrity: verified

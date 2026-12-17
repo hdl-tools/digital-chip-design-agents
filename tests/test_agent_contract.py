@@ -2481,3 +2481,54 @@ def test_tool_missing_example_validates_and_holds_chain_invariants():
     assert _chain_problems(state) == []
     assert state["history"][-1]["failure_class"] == "tool_missing"
     assert state["refinement_replay"]["completed_domains"] == []
+
+
+# ---------------------------------------------------------------------------
+# #157: equivalence checking
+# ---------------------------------------------------------------------------
+
+LEC_AGENTS = {
+    "synthesis": REPO_ROOT / "plugins/synthesis/agents/synthesis-orchestrator.md",
+    "formal": REPO_ROOT / "plugins/formal/agents/formal-orchestrator.md",
+}
+FORMAL_SKILL = REPO_ROOT / "plugins/formal/skills/formal-verification/SKILL.md"
+
+
+@pytest.mark.parametrize("domain", sorted(LEC_AGENTS))
+def test_lec_signoff_counts_all_three_verdicts(domain):
+    criteria = _read(LEC_AGENTS[domain]).split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0]
+    for key in ("lec_non_equivalent_points: 0", "lec_aborted_points: 0", "lec_unmatched_points: 0"):
+        assert key in criteria, key
+
+
+@pytest.mark.parametrize("domain", sorted(LEC_AGENTS))
+def test_unmatched_is_a_setup_problem_not_a_recompile(domain):
+    rules = _read(LEC_AGENTS[domain]).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    unmatched = [l for l in rules.splitlines() if "unmatched" in l.lower()]
+    assert unmatched, "no rule for unmatched compare points"
+    for line in unmatched:
+        assert "input_setup" in line, line
+        assert "→ compile_final" not in line, line
+    assert any("non-equivalent" in l for l in rules.splitlines())
+    assert any("aborted" in l.lower() and "tool_error" in l for l in rules.splitlines())
+
+
+def test_formal_skill_has_no_sdc_guidance_for_lec():
+    lec = _read(FORMAL_SKILL).split("## Stage: lec_run", 1)[1].split("\n## Stage", 1)[0]
+    assert "Use same SDC" not in lec and "SDC mismatch" not in lec
+    assert "does not read an SDC" in lec
+    assert "**Non-equivalent**" in lec and "**Aborted / inconclusive**" in lec and "**Unmatched**" in lec
+    assert "100% EQUIVALENT" not in _read(FORMAL_SKILL)
+
+
+def test_pd_signoff_runs_post_route_lec():
+    pd_agent = _read(REPO_ROOT / "plugins/pd/agents/physical-design-orchestrator.md")
+    criteria = pd_agent.split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0]
+    assert "post_route_lec: 0 non-equivalent, 0 aborted, 0 unmatched" in criteria
+    rules = pd_agent.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "post-route LEC non-equivalent" in rules and "post-route LEC unmatched" in rules
+    skill = _read(REPO_ROOT / "plugins/pd/skills/physical-design/SKILL.md")
+    assert "| Post-route LEC |" in skill
+    power = skill.split("## Stage: power_optimization", 1)[1].split("\n## Stage", 1)[0]
+    assert "1. Dynamic: clock gating insertion, operand isolation" not in power
+    assert "requires a post-change equivalence check" in power
