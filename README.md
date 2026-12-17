@@ -83,12 +83,16 @@ for per-domain flow documentation.
 
 ## Memory System
 
-Each domain orchestrator reads from and writes to a two-tier persistent memory store under
-`memory/`:
+Each domain orchestrator reads from and writes to a two-tier persistent memory store in one
+central, per-user root, so every project on the machine shares what earlier runs learned:
+`${XDG_DATA_HOME:-~/.local/share}/chip-design-agents/digital/memory` (Windows:
+`%LOCALAPPDATA%\chip-design-agents\digital\memory`). Set `CHIP_DESIGN_MEMORY_ROOT` to keep a
+project's memory separate. The repository's own `memory/` tree only seeds the central root
+with its `knowledge.md` files.
 
-- **`memory/<domain>/knowledge.md`** — distilled summaries (failure patterns, tool flags, PDK
+- **`<root>/<domain>/knowledge.md`** — distilled summaries (failure patterns, tool flags, PDK
   quirks) read by every orchestrator at session start.
-- **`memory/<domain>/experiences.jsonl`** — one record per run, upserted by `run_id`, written on
+- **`<root>/<domain>/experiences.jsonl`** — one record per run, upserted by `run_id`, written on
   every termination path (signoff, escalation, or abandon).
 
 Distil accumulated records back into `knowledge.md` with the `memory-keeper` skill, and track
@@ -104,7 +108,7 @@ digital-chip-design-agents/
 ├── .claude-plugin/marketplace.json   ← Marketplace registry (all 16 plugins)
 ├── plugins/                          ← One isolated directory per plugin (skill + orchestrator)
 ├── ides/                             ← IDE-specific config files (Copilot / Gemini / OpenCode / Codex)
-├── memory/                           ← Persistent two-tier per-domain memory (see memory/README.md)
+├── memory/                           ← Seed knowledge for the central memory root (see memory/README.md)
 ├── docs/                             ← Install guide, pipeline map, and per-domain flow docs
 ├── tools/qor_trends.py               ← QoR metric trending and regression detection
 └── .github/workflows/                ← CI (validate.yml) and release (release.yml)
