@@ -66,7 +66,9 @@ yourself; tell the user which one would help.
 - compile_final FAIL (TNS < target, WNS met) → compile_final (max 2×) `timing`
 - compile_final FAIL (power > budget)   → compile_explore  (max 2×) `power_area` (clock gating, power-aware compile)
 - compile_final FAIL (area > budget)    → compile_explore  (max 2×) `power_area`
-- netlist_qc FAIL (LEC unmatched)       → compile_final    (max 2×) `functional`
+- netlist_qc FAIL (LEC non-equivalent)  → compile_final    (max 1×) `functional` (check `set_dont_touch`, removed logic and SVF claims first); still non-equivalent → escalate `functional` naming the points (RTL or tool defect)
+- netlist_qc FAIL (LEC aborted)         → netlist_qc       (max 2×) `tool_error` (more effort, partitioned or hierarchical compare)
+- netlist_qc FAIL (LEC unmatched)       → escalate `input_setup`: re-read the compare with this run's SVF / guide files and name rules first; points still unmatched name the missing mapping input. Never `compile_final` — re-synthesising does not fix a mapping problem
 - netlist_qc FAIL (unmapped cells)      → compile_final    (max 2×) `tool_error`
 - compile_explore FAIL (front-end parse or elaboration error, e.g. a yosys syntax error on sv2v output) → escalate: "functional: <file>:<line> is not accepted by the synthesis front-end - the RTL is upstream; route to rtl-design (RTL Lint Gate front-end check)"
 - netlist_qc FAIL (black box: undefined module that resolves to first-party RTL) → escalate: "input_setup: <module> (<file>) is missing from the synthesis source list <list> - register it upstream; re-running synthesis cannot fix it"
@@ -75,7 +77,9 @@ yourself; tell the user which one would help.
 
 ## Sign-off Criteria
 - wns_ns: >= design_state.constraints.timing.wns_ns_target (default: 0)
-- lec_unmatched_points: 0
+- lec_non_equivalent_points: 0
+- lec_aborted_points: 0
+- lec_unmatched_points: 0 (after root cause; a remaining waiver is named with its reason)
 - unmapped_cells: 0
 - tns_ns: >= design_state.constraints.timing.tns_ns_target (default: 0)
 - area_um2: <= design_state.constraints.area.area_um2 (comparison run: recorded, not judged)
@@ -481,6 +485,8 @@ After signoff (or on escalation/abandon), upsert (create or replace by `run_id`)
     "cells": "<value>",
     "area_um2": "<value>",
     "lec_unmatched": "<value>",
+    "lec_non_equivalent": "<value>",
+    "lec_aborted": "<value>",
     "tns_ns": "<value or null>",
     "power_mw": "<value or null>",
     "runtime_s": "<value or null>",
@@ -530,6 +536,8 @@ Domain fields to merge:
     "cells": null,
     "area_um2": null,
     "lec_unmatched": 0,
+    "lec_non_equivalent": 0,
+    "lec_aborted": 0,
     "signoff": false
   }
 }

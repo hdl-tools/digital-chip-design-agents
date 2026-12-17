@@ -12,8 +12,10 @@
   to exercise all pipeline stages. Shallow bounds produce false "PASS" results for properties that
   only fire at the end of a pipeline.
 - **LEC failures after synthesis**: LEC unmatched points after synthesis almost always indicate
-  clock-gating cells that need equivalence mapping (`set_dont_touch` or explicit mapping script).
-  Provide the synthesis tool's clock-gating cell list to the LEC tool before running.
+  missing synthesis guidance — merged/constant registers and clock-gating cells that need
+  equivalence mapping (SVF, guide files, or the clock-gating cell list). Supply it before
+  re-running; do not re-synthesise for unmatched points. Non-equivalent points are a different
+  failure: a real mismatch, routed back to synthesis.
 
 ## Successful Tool Flags
 
