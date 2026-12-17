@@ -14,6 +14,8 @@
     "plugins/",
     "ides/",
     "memory/",
+    "tools/experience_search.py",
+    "tools/qor_trends.py",
     ".claude-plugin/",
     "README.md",
     "LICENSE"
