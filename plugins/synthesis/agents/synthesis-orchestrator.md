@@ -71,8 +71,8 @@ Each stage must return:
 3. LEC must be run after every netlist change — not just at sign-off
 4. Read `<MEM>/synthesis/knowledge.md` before the first stage. Write an experience record to `<MEM>/synthesis/experiences.jsonl` at the end of **every task invocation** — including a scoped single-stage task (one stage, one shard of a batch, a report-only or analysis-only request), which is a complete run for this rule and not "a step that did not terminate the flow" — and on signoff, escalation, max-iterations exceeded, early error, turn budget, or user interruption. If signoff was not achieved, set `signoff_achieved: false` and populate only the stages that completed. When a later result in the same task invalidates one already recorded (a PASS that a negative control shows was unverifiable, a figure that a re-run corrects), upsert the record with the corrected values and say in `notes` what was superseded and why; when the invalidated result was recorded by an earlier run, set this record's `supersedes` to that run's `run_id` and leave the earlier record unchanged.
 5. Per-stage trace: after each stage completes (PASS, FAIL, or WARN), atomically append one `history[]` entry to `design_state.json` using the stage's output `confidence`, `failure_class`, `retry_strategy`, and `suggested_next_step`. Use the 10-field schema shown in the Design State section below. Derive `retry_strategy` from `failure_class` via the Failure Classification & Retry Strategy table below; `failure_class: none` ⇒ `retry_strategy: none`. Every FAIL/WARN entry must carry a non-`none` `failure_class` and its mapped `retry_strategy`; the checkpoint-gate and (where present) constraint-validation history entries below also include `retry_strategy` (`none` for `await_approval`/checkpoint; `escalate` for constraint_gap). When escalating, the terminal `history[]` entry's `reason` must state the `failure_class` plus what the user must supply to unblock; where a gate also sets `pending_approval`, its `reason` must say the same. The last entry written is the terminal entry read by downstream orchestrators.
-6. Checkpoint gate (at `synthesis_signoff` only): before setting `synthesis.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"synthesis_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — set `pending_approval = { "type": "checkpoint", "stage": "synthesis_signoff", "agent": "synthesis-orchestrator", "reason": "checkpoint synthesis_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: WNS, cells, area_um2>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `synthesis.signoff=true`. On re-invocation: if `"synthesis_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) and proceed.
-7. Constraint validation (at `constraint_setup`, skip in fix-request-servicing mode): read `design_state.constraints`. Required: `clock.clk_mhz`, `area.area_um2`, `power.power_mw`. For each missing required key, perform atomic RMW — set `pending_approval = { "type": "constraint_gap", "stage": "constraint_setup", "agent": "synthesis-orchestrator", "reason": "required constraint <key> missing from design_state.constraints", "fix_request_id": null, "last_summary": "<comma-separated missing keys>", "requires_user": true }`, append a `history[]` entry with `decision: "escalate"`, `failure_class: "spec_gap"`, `suggested_next_step: "escalate"`, `constraint_ref: "<missing key>"`, and halt. **Exception — comparison runs**: when `design_state.pipeline_config.comparison_run` is `true` or the user asked for a tool-vs-tool comparison, a missing `area.area_um2` or `power.power_mw` is recorded as `"comparison run, no target"` in the stage `reason` and the flow proceeds without escalating; `clock.clk_mhz` stays required. For optional absent constraints (`timing.wns_ns_target`, `timing.fanout_max`, `timing.skew_ps_max`, etc.), use schema defaults and include a fallback note in the stage `reason`. Tag `constraint_ref` in sign-off history entries with the primary constraint evaluated (e.g. `"timing.wns_ns_target"`, `"area.area_um2"`).
+6. Checkpoint gate (at `synthesis_signoff` only): before setting `synthesis.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"synthesis_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "checkpoint", "stage": "synthesis_signoff", "agent": "synthesis-orchestrator", "reason": "checkpoint synthesis_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: WNS, cells, area_um2>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `synthesis.signoff=true`. On re-invocation: if `"synthesis_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) if it still holds this gate's own entry — leave any other entry in place (Stage Gating and Escalation, item 5) — and proceed.
+7. Constraint validation (at `constraint_setup`, skip in fix-request-servicing mode): read `design_state.constraints`. Required: `clock.clk_mhz`, `area.area_um2`, `power.power_mw`. For each missing required key, perform atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "constraint_gap", "stage": "constraint_setup", "agent": "synthesis-orchestrator", "reason": "required constraint <key> missing from design_state.constraints", "fix_request_id": null, "last_summary": "<comma-separated missing keys>", "requires_user": true }`, append a `history[]` entry with `decision: "escalate"`, `failure_class: "spec_gap"`, `suggested_next_step: "escalate"`, `constraint_ref: "<missing key>"`, and halt. **Exception — comparison runs**: when `design_state.pipeline_config.comparison_run` is `true` or the user asked for a tool-vs-tool comparison, a missing `area.area_um2` or `power.power_mw` is recorded as `"comparison run, no target"` in the stage `reason` and the flow proceeds without escalating; `clock.clk_mhz` stays required. For optional absent constraints (`timing.wns_ns_target`, `timing.fanout_max`, `timing.skew_ps_max`, etc.), use schema defaults and include a fallback note in the stage `reason`. Tag `constraint_ref` in sign-off history entries with the primary constraint evaluated (e.g. `"timing.wns_ns_target"`, `"area.area_um2"`).
 
 <!-- BEGIN SHARED:failure-classification (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Failure Classification & Retry Strategy
@@ -191,9 +191,21 @@ These rules apply to every stage and take precedence over keeping the flow movin
    for this case, follow it exactly. If this file has an Architecture Refinement Request
    section and the fault is the architecture, follow that section too. Otherwise the history
    entry and your final report are the hand-off — do not write to `fix_requests[]`.
-5. **`pending_approval` is for gates only.** Set it only where your Behaviour Rules say so (the
-   checkpoint gate and, where present, constraint validation). `type: "escalation"` is reserved
-   for the pipeline-orchestrator.
+5. **`pending_approval` is for gates only, and only your own gate's entry is yours.** Set it
+   only where your Behaviour Rules say so (the checkpoint gate and, where present, constraint
+   validation). `type: "escalation"` and `type: "refinement_replay"` are reserved for the
+   pipeline-orchestrator. Your gate's own entry is one whose `type`, `agent` (this
+   orchestrator) and `stage` match the gate.
+   - **Setting.** Read `pending_approval` inside the gate's read-modify-write. Write your entry
+     only when it is `null` or already holds your gate's own entry. When it holds anything else
+     — another orchestrator's gate, an escalation, a refinement replay — leave it unchanged,
+     halt as your gate says, and record the gate in the `history[]` entry and your report only.
+   - **Clearing.** Once your gate is satisfied (its stage is in
+     `approved_checkpoints[].stage`, or the missing constraint is now present), set
+     `pending_approval` to `null` only if it still holds your gate's own entry. Leave any other
+     entry in place and carry on.
+   - Never write or clear `refinement_replay`, and never remove another agent's entry from
+     `approved_checkpoints[]`.
 6. Whenever item 3, 4 or 7 escalates, leave the domain `signoff` field `false` and write
    `signoff_achieved: false` in the experience record.
 7. **A retry must make measurable progress toward the same target.** A Loop-Back Rules row
@@ -288,7 +300,11 @@ those results were produced against the previous microarchitecture.
    domain against the refined architecture: say so in your report. Clear it (set it to
    `null`) in the same atomic write that sets your `signoff` to `true`, and only then; on any
    other termination path leave it as it is. Never set or clear another domain's
-   `stale_reason`.
+   `stale_reason`. `verification_status` is shared by the verification and formal
+   orchestrators: whichever of them sets its own flag (`signoff` and `sim_signoff`, or
+   `formal_signoff`) to `true` clears `verification_status.stale_reason` in that same write
+   only if every sign-off flag present under `verification_status` is then `true`; otherwise
+   it leaves `stale_reason` for the other one to clear.
 3. **The replay approval is the user's.** While `pending_approval.type` is
    `"refinement_replay"`, never overwrite or clear it: the user approves it (and the
    pipeline-orchestrator then clears it to start the replay chain) or clears it after
@@ -453,7 +469,7 @@ Create the file and parent directories if they do not exist.
 
 ### Read (session start)
 After reading `<MEM>/synthesis/knowledge.md`, read `design_state.json` if it exists.
-Extract: `rtl`, `constraints`, `architecture` (only `selected_candidate`, `refinement_needed`; see Architecture Refinement Request), `environment`, `pipeline_config`, `approved_checkpoints`.
+Extract: `rtl`, `constraints`, `architecture` (only `selected_candidate`, `refinement_needed`; see Architecture Refinement Request), `environment`, `pipeline_config`, `approved_checkpoints`, `synthesis` (your own domain state), `pending_approval`, `refinement_replay`.
 If the file does not exist or fields are null, proceed with empty upstream context.
 Do not fail if any key is absent — treat missing keys as null.
 
@@ -466,7 +482,7 @@ read-modify-write of `design_state.json`:
 4. Upgrade `format_version` to `"1.5"` if absent or currently `"1.0"`, `"1.1"`, `"1.2"`, `"1.3"`, or `"1.4"`; preserve any higher version without downgrade.
 5. Merge your domain fields (below) into the top-level object.
 6. Confirm the terminal `history[]` entry for the final stage was written by the per-stage trace (Behaviour Rule 5); if not yet written (abrupt termination), append it now.
-7. Write to `design_state.tmp`, then rename to `design_state.json`.
+7. Write to a unique temp file (`design_state.<pid>.<uuid>.tmp`), then rename it to `design_state.json`. Hold an exclusive lock (e.g. flock on `design_state.json.lock`) from the read in step 1 until this rename completes, so that concurrent orchestrators cannot lose each other's updates. Every other write to `design_state.json` this file describes (per-stage `history[]` appends, gates) takes the same lock and temp-file path.
 Create the file and parent directory if they do not exist.
 
 Domain fields to merge:

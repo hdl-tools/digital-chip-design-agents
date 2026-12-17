@@ -1409,9 +1409,20 @@ def test_architecture_persists_candidates_and_resumes_from_them():
     read = text.split("## Design State", 1)[1].split("### Write", 1)[0]
     assert "`architecture`" in read, "the session-start read does not extract architecture"
 
-    merge = JSON_FENCE.findall(text.split("Domain fields to merge:", 1)[1])[0]
-    for field in ('"candidates"', '"rejection_reason"', '"refinement_request"', '"refinement_history"'):
+    after_merge = text.split("Domain fields to merge:", 1)[1]
+    merge = JSON_FENCE.findall(after_merge)[0]
+    for field in ('"candidates"', '"rejection_reason"'):
         assert field in merge, f"design_state merge block lacks {field}"
+    # #155: the template must not reset another domain's open request on every write.
+    for field in ('"refinement_needed"', '"refinement_request"', '"refinement_history"'):
+        assert field not in merge, (
+            f"merge template writes {field}; only Behaviour Rule 10's closing path may change it"
+        )
+    note = after_merge.split("History entry to append", 1)[0]
+    assert "carry them over unchanged" in note, "the write does not say to preserve the refinement keys"
+    assert "never replace a value already in the file" in note, (
+        "the constraints template's nulls can wipe values the user supplied"
+    )
 
     record = JSON_FENCE.findall(text.split("### Write (session end)", 1)[1])[0]
     for field in ("candidates_evaluated", "winning_candidate_profile", "refinement_of"):
@@ -2481,3 +2492,109 @@ def test_tool_missing_example_validates_and_holds_chain_invariants():
     assert _chain_problems(state) == []
     assert state["history"][-1]["failure_class"] == "tool_missing"
     assert state["refinement_replay"]["completed_domains"] == []
+
+
+# ---------------------------------------------------------------------------
+# #155: shared design_state contract between orchestrators
+# ---------------------------------------------------------------------------
+
+DOMAIN_AGENTS = [p for p in AGENT_FILES if p.parent.parent.name != "meta"]
+OWN_DOMAIN_KEY = {
+    "architecture": "architecture", "compiler": "compiler", "dft": "dft",
+    "firmware": "firmware", "formal": "verification_status", "fpga": "fpga",
+    "hls": "hls", "infrastructure": "environment", "memory-ip": "memory_ip",
+    "pd": "pd", "rtl-design": "rtl", "soc": "soc", "sta": "sta",
+    "synthesis": "synthesis", "verification": "verification_status",
+}
+CHECKPOINT_GATE = re.compile(
+    r"Checkpoint gate \(at `(?P<stage>[a-z_]+)` only.*?If `\"(?P<listed>[a-z_]+)\"` is in "
+    r"`checkpoints` and not in `approved_checkpoints\[\]\.stage`.*?\"stage\": \"(?P<pending>[a-z_]+)\""
+    r".*?On re-invocation: if `\"(?P<approved>[a-z_]+)\"` is now in `approved_checkpoints\[\]\.stage`"
+    r"(?P<resume>[^\n]*)",
+)
+
+
+def test_every_domain_agent_has_an_own_domain_key():
+    assert sorted(p.parent.parent.name for p in DOMAIN_AGENTS) == sorted(OWN_DOMAIN_KEY)
+
+
+@pytest.mark.parametrize("path", DOMAIN_AGENTS, ids=_rel)
+def test_checkpoint_gate_names_one_stage(path):
+    """The gate's stage, the checkpoint it looks up, the pending entry and the approval it
+    waits for must all be the same name, or an approval can never release the gate."""
+    m = CHECKPOINT_GATE.search(_read(path))
+    assert m, "checkpoint gate not found in its expected form"
+    names = {m["stage"], m["listed"], m["pending"], m["approved"]}
+    assert len(names) == 1, f"checkpoint gate uses several stage names: {sorted(names)}"
+
+
+@pytest.mark.parametrize("path", DOMAIN_AGENTS, ids=_rel)
+def test_gates_never_overwrite_or_clear_another_entry(path):
+    text = _read(path)
+    assert "atomic RMW — set `pending_approval = {" not in text, (
+        "a gate sets pending_approval unconditionally and can overwrite another entry"
+    )
+    assert "clear `pending_approval` (set null) and proceed" not in text, (
+        "a gate clears pending_approval unconditionally on re-invocation"
+    )
+    resume = CHECKPOINT_GATE.search(text)["resume"]
+    assert "this gate's own entry" in resume and "leave any other entry in place" in resume
+
+
+def test_shared_ownership_rule_for_pending_approval():
+    block = _flat(_read(SHARED_SECTIONS).split("<!-- BLOCK stage-gating", 1)[1].split("<!-- END BLOCK", 1)[0])
+    for needle in (
+        "only your own gate's entry is yours",
+        "Write your entry only when it is `null` or already holds your gate's own entry",
+        "set `pending_approval` to `null` only if it still holds your gate's own entry",
+        "Never write or clear `refinement_replay`",
+    ):
+        assert needle in block, needle
+
+
+@pytest.mark.parametrize("path", DOMAIN_AGENTS, ids=_rel)
+def test_read_list_covers_the_gate_inputs(path):
+    text = _read(path)
+    read = text.split("## Design State", 1)[1].split("### Write", 1)[0]
+    for key in ("pending_approval", "refinement_replay", "approved_checkpoints",
+                OWN_DOMAIN_KEY[path.parent.parent.name]):
+        assert f"`{key}`" in read, f"session-start read does not extract {key}"
+
+
+def test_shared_verification_status_stale_reason_can_be_cleared():
+    block = _flat(_read(SHARED_SECTIONS).split("<!-- BLOCK stale-signoff", 1)[1])
+    assert "`verification_status` is shared by the verification and formal orchestrators" in block
+    assert "only if every sign-off flag present under `verification_status` is then `true`" in block
+    formal = _flat(_read(REPO_ROOT / "plugins/formal/agents/formal-orchestrator.md"))
+    assert "Merge only `verification_status.formal_signoff` and, when this write sets it to `true`, `verification_status.stale_reason`" in formal
+
+
+@pytest.mark.parametrize("path", AGENT_FILES, ids=_rel)
+def test_design_state_writes_use_the_locked_protocol(path):
+    text = _read(path)
+    assert "design_state.tmp" not in text, "fixed temp-file name races between orchestrators"
+    write = text.split("## Design State", 1)[1]
+    assert "design_state.<pid>.<uuid>.tmp" in write
+    assert "lock" in write
+    assert "per-stage `history[]` appends, gates) takes the same lock" in _flat(write)
+
+
+@pytest.mark.parametrize("path", AGENT_FILES + SKILL_FILES, ids=_rel)
+def test_constraint_ref_is_never_a_fix_request_id(path):
+    text = _read(path)
+    assert "constraint_ref=<fix_request.id>" not in text
+    assert "<last fix_request.id processed>" not in text
+    assert "<fix_request.id when escalating" not in text
+
+
+def test_divergence_check_leaves_the_write_to_the_escalation_branch():
+    step = _read(PIPELINE_AGENT).split("2a. Divergence check:", 1)[1].split("\n", 1)[0]
+    assert "do not write `design_state.json` here" in step
+    assert '`type: "escalation"`' in step and "single `decision=escalate` history entry" in step
+
+
+def test_memory_ip_claims_only_a_dispatched_fix_request():
+    text = _flat(_read(REPO_ROOT / "plugins/memory-ip/agents/memory-ip-orchestrator.md"))
+    assert "created_by ∈ {dft-orchestrator" not in text, "dead auto-claim path is back"
+    assert "Fix-request-servicing mode is user-initiated only" in text
+    assert "Never claim an entry by scanning `fix_requests[]`" in text

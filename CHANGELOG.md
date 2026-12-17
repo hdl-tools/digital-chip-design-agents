@@ -2,6 +2,48 @@
 
 ## [Unreleased]
 
+### issue #155: orchestrators keep to their own part of `design_state.json`
+
+Several orchestrators could overwrite or erase state another one owned. Approval scoping
+(#155 item 3) is tracked separately in #165.
+
+#### Fixed
+
+- **Gates no longer clobber `pending_approval`.** A checkpoint or constraint gate writes its
+  entry only when `pending_approval` is null or already holds that gate's own entry (same
+  `type`, `agent`, `stage`), and on re-invocation clears it only while it still holds that
+  entry. An escalation, a refinement replay or another agent's gate is left in place (shared
+  Stage Gating rule, item 5). Every domain agent's session-start read now extracts
+  `pending_approval`, `refinement_replay` and its own domain key.
+- **Formal can finish a replay.** `verification_status` is shared, so whichever of the
+  verification and formal orchestrators signs off last clears its `stale_reason`, once every
+  sign-off flag under it is `true` (shared Stale Sign-off rule).
+- **Architecture writes no longer reset a refinement request.** The merge template dropped
+  `refinement_needed`, `refinement_request` and `refinement_history`; only the closing path of
+  Behaviour Rule 10 changes them. Template `null`s fill absent `constraints` keys only, so a
+  value the user supplied after a constraint gap survives.
+- **PD checkpoint name.** The PD gate looked up `"pd_signoff"` while its stage, the docs and
+  examples use `"signoff"`; an approval could never release it.
+- **`constraint_ref` is always a constraint key.** The pipeline history template, RTL and
+  memory-IP closing rules and the verification and formal escalations put a `fix_request` id
+  there; they now set it to `null` and name the id in `reason`.
+- **Divergence check writes once.** Pipeline step 2a hands the divergence to the escalation
+  branch, which writes `pending_approval` (with `type: "escalation"`) and the single history
+  entry, instead of writing an untyped entry and a duplicate history line itself.
+- **Memory-IP fix requests.** The auto-claim of entries `created_by` DFT/STA/PD/SoC was
+  unreachable (none of them files one, and the pipeline routes fix requests to RTL only).
+  Memory IP now services a fix request only when its id is passed in the prompt.
+- **Locked, unique-temp writes everywhere.** The pipeline and 13 domain orchestrators wrote
+  through a fixed `design_state.tmp` with no lock. All now hold an exclusive lock across the
+  read-modify-write and rename a unique `design_state.<pid>.<uuid>.tmp`, as `memory/README.md`
+  requires, and per-stage history appends and gates use the same path.
+
+#### Tests
+
+- New contract tests: one stage name per checkpoint gate, conditional set and clear, the read
+  list, the shared `stale_reason` rule, the locked write protocol, `constraint_ref` never a
+  fix id, the single divergence write, and memory-IP's dispatched-only claim.
+
 ### issue #152: a dedicated `tool_missing` failure class for a tool that is not there
 
 A tool that was not installed, not loaded, too old or unlicensed had no class of its own, so

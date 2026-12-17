@@ -158,9 +158,21 @@ These rules apply to every stage and take precedence over keeping the flow movin
    for this case, follow it exactly. If this file has an Architecture Refinement Request
    section and the fault is the architecture, follow that section too. Otherwise the history
    entry and your final report are the hand-off — do not write to `fix_requests[]`.
-5. **`pending_approval` is for gates only.** Set it only where your Behaviour Rules say so (the
-   checkpoint gate and, where present, constraint validation). `type: "escalation"` is reserved
-   for the pipeline-orchestrator.
+5. **`pending_approval` is for gates only, and only your own gate's entry is yours.** Set it
+   only where your Behaviour Rules say so (the checkpoint gate and, where present, constraint
+   validation). `type: "escalation"` and `type: "refinement_replay"` are reserved for the
+   pipeline-orchestrator. Your gate's own entry is one whose `type`, `agent` (this
+   orchestrator) and `stage` match the gate.
+   - **Setting.** Read `pending_approval` inside the gate's read-modify-write. Write your entry
+     only when it is `null` or already holds your gate's own entry. When it holds anything else
+     — another orchestrator's gate, an escalation, a refinement replay — leave it unchanged,
+     halt as your gate says, and record the gate in the `history[]` entry and your report only.
+   - **Clearing.** Once your gate is satisfied (its stage is in
+     `approved_checkpoints[].stage`, or the missing constraint is now present), set
+     `pending_approval` to `null` only if it still holds your gate's own entry. Leave any other
+     entry in place and carry on.
+   - Never write or clear `refinement_replay`, and never remove another agent's entry from
+     `approved_checkpoints[]`.
 6. Whenever item 3, 4 or 7 escalates, leave the domain `signoff` field `false` and write
    `signoff_achieved: false` in the experience record.
 7. **A retry must make measurable progress toward the same target.** A Loop-Back Rules row
@@ -263,7 +275,11 @@ those results were produced against the previous microarchitecture.
    domain against the refined architecture: say so in your report. Clear it (set it to
    `null`) in the same atomic write that sets your `signoff` to `true`, and only then; on any
    other termination path leave it as it is. Never set or clear another domain's
-   `stale_reason`.
+   `stale_reason`. `verification_status` is shared by the verification and formal
+   orchestrators: whichever of them sets its own flag (`signoff` and `sim_signoff`, or
+   `formal_signoff`) to `true` clears `verification_status.stale_reason` in that same write
+   only if every sign-off flag present under `verification_status` is then `true`; otherwise
+   it leaves `stale_reason` for the other one to clear.
 3. **The replay approval is the user's.** While `pending_approval.type` is
    `"refinement_replay"`, never overwrite or clear it: the user approves it (and the
    pipeline-orchestrator then clears it to start the replay chain) or clears it after
