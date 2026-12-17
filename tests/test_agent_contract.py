@@ -2555,6 +2555,57 @@ def test_pd_thresholds_scale_with_the_clock_and_cover_cts_and_congestion():
     assert "congestion overflow" in rules
     placement = _read(PD_SKILL).split("## Stage: placement", 1)[1].split("\n## Stage", 1)[0]
     assert "> −0.3 ns" not in placement and "of the clock period" in placement
+# ── issue #154: replay-chain counter lifecycle, resume and divergence routing ──
+
+def test_refinement_counter_falls_back_when_a_claim_ends_unserviced():
+    dispatch = _flat(_pipeline_stage("dispatch_architecture"))
+    checkpoint = dispatch.split("**Halted at a checkpoint**", 1)[1].split("**Otherwise**", 1)[0]
+    assert "decrement `arch_refinement_iteration_count`" in checkpoint
+    otherwise = dispatch.split("**Otherwise**", 1)[1].split("**Counter lifecycle.**", 1)[0]
+    assert "decrement `arch_refinement_iteration_count`" in otherwise
+    assert "for a stale claim" in otherwise
+    life = dispatch.split("**Counter lifecycle.**", 1)[1]
+    for part in ("counts refinements serviced in the current episode", "`replay_close`",
+                 "replayed by hand", "It stays up after `diverged` and `superseded`",
+                 "The user may also reset it to 0"):
+        assert part in life, part
+
+
+def test_cap_check_closes_a_hand_replayed_episode_first():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "**Close a finished episode first.**" in detect
+    assert "the user replayed it by hand" in detect and "reset the count to 0" in detect
+    assert "reset arch_refinement_iteration_count to 0 to treat this as a new problem" in detect
+
+
+def test_interrupted_chain_resumes_at_the_convergence_check():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    pending = detect.split("**Convergence pending**", 1)[1].split("\n- ", 1)[0]
+    assert "`current_domain` is null" in pending and "`constraint_closed` is null" in pending
+    assert "go to `check_convergence`" in pending
+    assert "Never set `halted` with a null `current_domain`" in pending
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay_convergence_pending.json"))
+    assert not list(_validator().iter_errors(state))
+    chain = state["refinement_replay"]
+    assert chain["current_domain"] is None and chain["constraint_closed"] is None
+    assert chain["status"] == "running" and _chain_problems(state) == []
+
+
+def test_requester_missing_its_constraint_reaches_divergence():
+    check = _flat(_pipeline_stage("check_replay_domain"))
+    step = check.split("2. **The requester missed the chain's constraint**", 1)[1].split("3. **Signed off**", 1)[0]
+    assert "`check_convergence`" in step and "whether or not it filed a new request" in step
+    assert check.index("**The requester missed") < check.index("**Anything else**")
+    assert "(step 3 above)" in _flat(_pipeline_stage("check_convergence"))
+
+
+def test_checkpoint_released_example_allows_the_retry():
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_checkpoint_released.json"))
+    assert not list(_validator().iter_errors(state))
+    cap = state["pipeline_config"]["max_arch_refinement_iterations"]
+    assert state["arch_refinement_iteration_count"] < cap
+    assert state["architecture"]["refinement_request"]["status"] == "open"
+    assert state["pending_approval"]["stage"] == "arch_signoff"
 # ── issue #156: references are namespaced by plugin name, not marketplace name ──
 
 NAMESPACED_REF = re.compile(r"\b((?:digital-)?chip-design-[a-z-]+):([a-z][a-z0-9-]*)")

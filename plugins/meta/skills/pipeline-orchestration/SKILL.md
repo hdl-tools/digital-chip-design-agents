@@ -119,7 +119,7 @@ of the enums, required fields, and the `failure_class → retry_strategy` map be
 - `approved_checkpoints[]` is written by the user (or by an orchestrator executing an explicit approval instruction) and read by all orchestrators.
 - Architecture refinement: synthesis, PD and STA write `architecture.refinement_needed` and an `open` `refinement_request`; only the `pipeline-orchestrator` sets `refinement_request.status` to `claimed` or `abandoned` (and back to `open` when an architecture checkpoint halts the run); only the `architecture-orchestrator` closes a request, archiving it in `refinement_history[]` with `status: "serviced"`.
 - Only the `pipeline-orchestrator` sets a domain's `stale_reason` (with `signoff=false`); only that domain's own orchestrator clears it, when it signs off again. `pending_approval.type: "refinement_replay"` is the pipeline-orchestrator's alone.
-- Only the `pipeline-orchestrator` writes `refinement_replay` (the replay chain) and `arch_refinement_iteration_count`. The user approves a replay with an `approved_checkpoints[]` entry `{ "stage": "refinement_replay", "refinement_id": "<id>" }`, or by asking the pipeline-orchestrator to "approve refinement replay".
+- Only the `pipeline-orchestrator` writes `refinement_replay` (the replay chain) and `arch_refinement_iteration_count` (the user may reset the count to 0). The user approves a replay with an `approved_checkpoints[]` entry `{ "stage": "refinement_replay", "refinement_id": "<id>" }`, or by asking the pipeline-orchestrator to "approve refinement replay".
 - All agents may append to `fix_request.history[]` but must not overwrite each other's entries.
 
 ### Iteration cap
@@ -581,9 +581,19 @@ replays the invalidated domains itself:
 6. **Close** — all domains signed off: `status: "converged"`, and
    `arch_refinement_iteration_count` resets to 0.
 
-`arch_refinement_iteration_count` counts architecture dispatches since the last converged
-chain, and `pipeline_config.max_arch_refinement_iterations` (default 1) caps it: past the cap
-an open refinement escalates (`resource_limit`) instead of being dispatched. All the new
+`arch_refinement_iteration_count` counts refinements **serviced** in the current episode, and
+`pipeline_config.max_arch_refinement_iterations` (default 1) caps it: past the cap an open
+refinement escalates (`resource_limit`) instead of being dispatched. It rises when a request is
+claimed, falls back when the claim ends unserviced (an `arch_signoff` checkpoint, an abandoned
+or stale claim), and resets to 0 when the episode closes — a converged chain, or a serviced
+refinement the user replayed by hand. It stays up after a `diverged` or `superseded` chain,
+which is what the cap exists for; the user may reset it to 0 to treat the next request as a new
+problem (#154).
+
+A run that stops between the requester's sign-off and the convergence check is resumed at
+`check_convergence`, never at a null `current_domain`. A requester that misses the chain's
+`constraint_ref` goes to `check_convergence` (and is recorded `diverged`) whether or not it
+filed a new request. All the new
 fields are optional, so `format_version` stays `"1.5"`. Example states:
 `examples/design_state.arch_refinement_replay_{halted,converged,diverged}.json`.
 
