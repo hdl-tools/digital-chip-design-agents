@@ -284,13 +284,6 @@ with open(settings_path, "w") as f:
 print(f"  [OK] {len(plugins)} plugins enabled in settings.json")
 PYEOF
 
-  # Seed the central memory root from the in-repo memory/ seed (idempotent;
-  # copies knowledge.md only if absent, migrates any repo-local runtime data).
-  echo ""
-  echo "Seeding central memory root..."
-  python3 "$REPO_DIR/plugins/infrastructure/skills/memory-keeper/memory_root.py" --init || \
-    echo "  [skip] could not seed memory root; run memory_root.py --init manually."
-
   echo ""
   echo "Done! Restart Claude Code to activate all 16 plugins."
 
@@ -547,3 +540,15 @@ print(f'  ({len(skill_files)} domains inlined)')
 PYEOF
 
 fi  # end Codex block
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Memory root (every target)
+# ═══════════════════════════════════════════════════════════════════════════════
+# Seed the central memory root from the in-repo memory/ seed (idempotent; copies
+# knowledge.md only if absent, migrates any repo-local runtime data) and install
+# the resolver at <data>/chip-design-agents/digital/bin/memory_root.py, where the
+# agents of every IDE look for it when no checkout or plugin cache holds it.
+echo ""
+echo "Seeding central memory root and installing the resolver..."
+python3 "$REPO_DIR/plugins/infrastructure/skills/memory-keeper/memory_root.py" --init || \
+  echo "  [skip] could not seed memory root; run memory_root.py --init manually."

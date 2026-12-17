@@ -519,3 +519,16 @@ print('  (' + str(len(skill_files)) + ' domains inlined)')
 '@
     Invoke-PythonScript -ScriptContent $CodexPy -Args @($RepoDir, $CodexTarget)
 }
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Memory root (every target)
+# ═══════════════════════════════════════════════════════════════════════════════
+# Seed the central memory root (knowledge.md only if absent) and install the
+# resolver at %LOCALAPPDATA%\chip-design-agents\digital\bin\memory_root.py, where
+# the agents of every IDE look for it when no checkout or plugin cache holds it.
+Write-Host ""
+Write-Host "Seeding central memory root and installing the resolver..."
+& $Python (Join-Path $RepoDir "plugins/infrastructure/skills/memory-keeper/memory_root.py") --init
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "  [skip] could not seed memory root; run memory_root.py --init manually."
+}

@@ -21,6 +21,16 @@ warning on stderr naming both paths and the fix, so that history is never
 orphaned silently. ``--merge-from`` copies records from another root into the
 resolved one without overwriting anything.
 
+``--init`` also installs a copy of this script at ``resolver_install_path()``
+(``<data>/chip-design-agents/<FLAVOR>/bin/memory_root.py``), one fixed place per
+user. Every installer runs ``--init``, so agents installed for any IDE can find
+the resolver there when neither a repository checkout nor the Claude Code plugin
+cache holds it.
+
+Printing the root also reminds, on stderr, which domains have
+``DISTILL_EVERY`` or more experience records since memory-keeper last distilled
+them (``distill.py <domain> --mark-distilled`` records that point).
+
 Both ``distill.py`` and ``tools/qor_trends.py`` import this module so writers
 (orchestrators) and readers (analysis tools) resolve the same root.
 """
@@ -32,6 +42,7 @@ import os
 import shutil
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 FLAVOR = "digital"  # "analog" in the analog repo
@@ -50,6 +61,9 @@ DOMAINS = (
 )
 RUNTIME_FILES = ("experiences.jsonl", "run_state.md")
 
+DISTILL_STATE = ".distill_state.json"  # per domain, written by distill.py --mark-distilled
+DISTILL_EVERY = 10  # records since the last distillation that trigger the reminder
+
 
 def _xdg_data_home() -> Path:
     """Base data dir, honoring XDG_DATA_HOME and platform conventions."""
@@ -64,6 +78,29 @@ def _xdg_data_home() -> Path:
 def central_root() -> Path:
     """The central, machine-level memory root for this flavor."""
     return _xdg_data_home() / "chip-design-agents" / FLAVOR / "memory"
+
+
+def resolver_install_path() -> Path:
+    """Fixed per-user location of an installed copy of this script.
+
+    Independent of ``$CHIP_DESIGN_MEMORY_ROOT`` so agents can always find it.
+    """
+    return _xdg_data_home() / "chip-design-agents" / FLAVOR / "bin" / "memory_root.py"
+
+
+def install_resolver() -> Path | None:
+    """Copy this script to ``resolver_install_path()``; return the path, or None if unchanged."""
+    src = Path(__file__).resolve()
+    dest = resolver_install_path()
+    if _same_path(src, dest):
+        return None
+    if dest.is_file() and dest.read_bytes() == src.read_bytes():
+        return None
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{dest.name}.tmp")
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dest)
+    return dest
 
 
 def seed_if_absent(seed_root: Path, dest_root: Path) -> list[str]:
@@ -229,6 +266,50 @@ def _atomic_write(path: Path, text: str) -> None:
         raise
 
 
+def count_records(root: Path, domain: str) -> int:
+    """Number of valid experience records for ``domain`` under ``root``."""
+    return len(_read_jsonl(root / domain / "experiences.jsonl")[0])
+
+
+def mark_distilled(root: Path, domain: str, records: int | None = None) -> int:
+    """Record that ``domain`` was distilled at its current record count; return the count."""
+    if records is None:
+        records = count_records(root, domain)
+    state = {"records": records,
+             "distilled_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    (root / domain).mkdir(parents=True, exist_ok=True)
+    _atomic_write(root / domain / DISTILL_STATE, json.dumps(state) + "\n")
+    return records
+
+
+def undistilled(root: Path, every: int = DISTILL_EVERY) -> list[tuple[str, int]]:
+    """Domains with at least ``every`` records since their last distillation."""
+    due: list[tuple[str, int]] = []
+    for domain in DOMAINS:
+        jsonl = root / domain / "experiences.jsonl"
+        if not jsonl.is_file():
+            continue
+        total = count_records(root, domain)
+        baseline = 0
+        try:
+            baseline = int(json.loads((root / domain / DISTILL_STATE)
+                                      .read_text(encoding="utf-8"))["records"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        new = total - baseline if total >= baseline else total
+        if new >= every:
+            due.append((domain, new))
+    return due
+
+
+def distill_reminder(due: list[tuple[str, int]]) -> str:
+    listed = ", ".join(f"{domain} ({n})" for domain, n in due)
+    return (f"memory_root: NOTE: new experience records since the last memory-keeper "
+            f"distillation: {listed}. Run the memory-keeper skill for "
+            f"{'that domain' if len(due) == 1 else 'those domains'} so knowledge.md "
+            f"reflects them.")
+
+
 def merge_memory(src_root: Path, dest_root: Path) -> dict[str, list[str]]:
     """Copy memory from ``src_root`` into ``dest_root`` without overwriting anything.
 
@@ -319,12 +400,20 @@ def main(argv: list[str] | None = None) -> int:
     elif args.init:
         seeded = seed_if_absent(SEED_ROOT, root)
         moved = migrate_repo_local(SEED_ROOT, root)
+        try:
+            resolver_status = ("installed" if install_resolver() else "up to date")
+        except OSError as exc:
+            resolver_status = f"NOT installed: {exc}"
         print(f"memory root: {root}")
         print(f"flavor:      {FLAVOR}")
         print(f"seeded:      {', '.join(seeded) if seeded else '(none — all present)'}")
         print(f"migrated:    {', '.join(moved) if moved else '(none)'}")
+        print(f"resolver:    {resolver_install_path()} ({resolver_status})")
     else:
         print(root)
+        due = undistilled(root)
+        if due:
+            print(distill_reminder(due), file=sys.stderr)
     return 0
 
 

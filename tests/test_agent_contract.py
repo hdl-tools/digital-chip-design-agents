@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import re
 from pathlib import Path
 
@@ -1905,10 +1906,12 @@ def test_memory_root_paragraph_finds_the_installed_resolver_and_never_guesses():
     flat = _flat(_memory_root_paragraph(ORCHESTRATORS[0]))
     for clause in (
         "plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py",
+        "chip-design-agents/digital/bin/memory_root.py",
         "Do not discard stderr",
+        "domains due for the memory-keeper skill",
         "STOP and report that the memory root could not be resolved",
         "Never guess a path",
-        "Repeat that warning in your report",
+        "Repeat what it prints there in your report",
     ):
         assert clause in flat, clause
     assert "2>/dev/null | tail -1" not in flat
@@ -1917,6 +1920,14 @@ def test_memory_root_paragraph_finds_the_installed_resolver_and_never_guesses():
 def _resolver_snippet() -> str:
     para = _memory_root_paragraph(ORCHESTRATORS[0])
     return re.search(r"```bash\n(.*?)```", para, re.DOTALL).group(1)
+
+
+def _snippet_env(tmp_path: Path, config: Path) -> dict[str, str]:
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config),
+           "XDG_DATA_HOME": str(tmp_path / "xdg")}
+    for name in ("CHIP_DESIGN_MEMORY_ROOT", "LOCALAPPDATA"):
+        env.pop(name, None)
+    return env
 
 
 def _install_fake_cache(config: Path, version: str) -> Path:
@@ -1938,9 +1949,7 @@ def test_memory_root_snippet_resolves_from_the_plugin_cache(tmp_path):
     project.mkdir()
     for version in ("1.4.0", "1.10.0", "1.9.2"):
         _install_fake_cache(config, version)
-    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config),
-           "XDG_DATA_HOME": str(tmp_path / "xdg")}
-    env.pop("CHIP_DESIGN_MEMORY_ROOT", None)
+    env = _snippet_env(tmp_path, config)
     proc = subprocess.run(["bash", "-c", _resolver_snippet()], cwd=project, env=env,
                           capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
@@ -1950,12 +1959,42 @@ def test_memory_root_snippet_resolves_from_the_plugin_cache(tmp_path):
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 def test_memory_root_snippet_fails_without_a_resolver(tmp_path):
-    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(tmp_path / "empty"),
-           "XDG_DATA_HOME": str(tmp_path / "xdg")}
+    env = _snippet_env(tmp_path, tmp_path / "empty")
     proc = subprocess.run(["bash", "-c", _resolver_snippet()], cwd=tmp_path, env=env,
                           capture_output=True, text=True)
     assert proc.returncode != 0
     assert proc.stdout == ""
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_memory_root_snippet_finds_the_copy_installed_for_any_ide(tmp_path):
+    """Copilot/Gemini/Codex/OpenCode installs have no plugin cache; `--init` installs the
+    resolver in the data directory and the snippet must find it there."""
+    env = _snippet_env(tmp_path, tmp_path / "no-claude")
+    resolver = REPO_ROOT / "plugins/infrastructure/skills/memory-keeper/memory_root.py"
+    subprocess.run([sys.executable, str(resolver), "--init"], cwd=tmp_path, env=env,
+                   check=True, capture_output=True)
+    project = tmp_path / "project"
+    project.mkdir()
+    proc = subprocess.run(["bash", "-c", _resolver_snippet()], cwd=project, env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == str(tmp_path / "xdg/chip-design-agents/digital/memory")
+
+
+DOMAIN_SKILLS_WITH_MEM = [p for p in SKILL_FILES if "## Pre-run Context" in _read(p)]
+
+
+def test_domain_skills_carry_the_same_resolver_lookup_as_the_orchestrators():
+    """Non-Claude installs inline only the skills, so each must carry the lookup itself."""
+    assert len(DOMAIN_SKILLS_WITH_MEM) == 14
+    snippet = _resolver_snippet()
+    rules = _flat(_memory_root_paragraph(ORCHESTRATORS[0]))
+    rules = rules[rules.index("`<MEM>` is the single line on stdout"):rules.index(" See the")]
+    for path in DOMAIN_SKILLS_WITH_MEM:
+        text = _read(path)
+        assert f"```bash\n{snippet}```" in text, _rel(path)
+        assert rules in _flat(text), _rel(path)
 
 
 def test_skills_do_not_name_the_repo_relative_resolver_as_the_way_to_resolve():
@@ -1964,3 +2003,15 @@ def test_skills_do_not_name_the_repo_relative_resolver_as_the_way_to_resolve():
             continue
         assert "python3 plugins/infrastructure/skills/memory-keeper/memory_root.py" \
             not in _read(path), _rel(path)
+
+
+def test_every_installer_runs_the_resolver_init_for_every_target():
+    """The resolver copy must exist for non-Claude IDEs too, so --init cannot live
+    inside the Claude-only block."""
+    sh = _read(REPO_ROOT / "install.sh")
+    assert sh.rindex("memory_root.py\" --init") > sh.rindex("fi  # end Codex block")
+    ps1 = _read(REPO_ROOT / "install.ps1")
+    assert "memory_root.py\") --init" in ps1
+    assert ps1.rindex("--init") > ps1.rindex('$Sel.ContainsKey("codex")')
+    mjs = _read(REPO_ROOT / "bin" / "install.mjs")
+    assert '[resolver, "--init"]' in mjs

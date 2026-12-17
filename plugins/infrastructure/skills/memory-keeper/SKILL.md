@@ -2,8 +2,9 @@
 name: memory-keeper
 description: >
   Distil accumulated experience records (experiences.jsonl) into updated domain knowledge
-  summaries (knowledge.md) for any chip-design domain. Run after every 10 orchestrator
-  sessions, or on demand when a domain has collected new issue/fix patterns.
+  summaries (knowledge.md) for any chip-design domain. Run when the memory-root resolver
+  reports a domain with 10 or more records since its last distillation, or on demand when a
+  domain has collected new issue/fix patterns.
 version: 1.0.0
 author: chuanseng-ng
 license: MIT
@@ -50,9 +51,18 @@ python3 plugins/infrastructure/skills/memory-keeper/memory_root.py        # prin
 python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --init  # seed + migrate + report
 ```
 
-In an installed copy the script is under the plugin cache
-(`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/cache/<marketplace>/chip-design-infrastructure/<version>/skills/memory-keeper/memory_root.py`);
-the orchestrators' `## Memory` section shows how to locate it.
+In an installed copy the script is under the Claude Code plugin cache
+(`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/cache/<marketplace>/chip-design-infrastructure/<version>/skills/memory-keeper/memory_root.py`),
+and `--init` (run by every installer) also copies it to one fixed place per user,
+`${XDG_DATA_HOME:-~/.local/share}/chip-design-agents/digital/bin/memory_root.py`
+(Windows: `%LOCALAPPDATA%\chip-design-agents\digital\bin\memory_root.py`), so agents
+installed for Copilot, Gemini, Codex or OpenCode find it too. The orchestrators' `## Memory`
+section and each domain skill's Pre-run Context show the lookup.
+
+**Distillation reminder.** When it prints the root, the resolver also lists on stderr each
+domain with 10 or more experience records since memory-keeper last distilled it (a domain
+never distilled counts from zero). Orchestrators relay that line; step 8 of
+`distil_knowledge` resets it.
 
 Per-project scoping (opt-out of the central store): `export CHIP_DESIGN_MEMORY_ROOT="$PWD/memory"`
 (or pass `--memory-root ./memory` to the scripts).
@@ -164,6 +174,10 @@ Structured summary object (in-memory) passed to `distil_knowledge`:
    `_Last distilled: <ISO-8601 date> from <n> experience records._`
    Replace any previous such line.
 7. Write the updated content back to `memory/<domain>/knowledge.md`.
+8. Record the distillation so the resolver's reminder resets:
+   `python3 distill.py <domain> --mark-distilled` (with the same `--memory-root`, if one was
+   given). It writes `<MEM>/<domain>/.distill_state.json` with the current record count.
+   Skip this step if knowledge.md was not written.
 
 ### Merge Policy
 

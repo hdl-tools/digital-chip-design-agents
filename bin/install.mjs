@@ -130,13 +130,15 @@ function ensureDurablePayload() {
 // ── Seed the central memory root (best-effort; no hard Python dependency) ──────
 // Delegates to memory_root.py so the resolution + seed logic stays single-source:
 // it copies each <domain>/knowledge.md seed into the central root if absent and
-// migrates any repo-local runtime data. Skips with a hint when python is absent.
+// migrates any repo-local runtime data, and installs the resolver at
+// <data>/chip-design-agents/digital/bin/memory_root.py, where the agents of every
+// IDE look for it. Skips with a hint when python is absent.
 function seedMemory() {
   const resolver = join(
     PACKAGE_ROOT, "plugins", "infrastructure", "skills", "memory-keeper", "memory_root.py"
   );
   if (!existsSync(resolver)) return;
-  console.log("\nSeeding central memory root...");
+  console.log("\nSeeding central memory root and installing the resolver...");
   for (const py of ["python3", "python"]) {
     const r = spawnSync(py, [resolver, "--init"], { encoding: "utf8" });
     if (r.error) continue; // interpreter not found — try the next candidate

@@ -212,3 +212,77 @@ def test_cli_merge_error_exits_2(env, tmp_path):
         cwd=env, capture_output=True, text=True, env=_base_env(tmp_path))
     assert proc.returncode == 2
     assert "not found" in proc.stderr
+
+
+# ── Installed resolver copy (agents of every IDE) ────────────────────────────
+
+def test_resolver_install_path_is_independent_of_the_memory_root(mr, env, monkeypatch, tmp_path):
+    expected = mr.central_root().parent / "bin" / "memory_root.py"
+    assert mr.resolver_install_path() == expected
+    monkeypatch.setenv("CHIP_DESIGN_MEMORY_ROOT", str(tmp_path / "project-memory"))
+    assert mr.resolver_install_path() == expected
+
+
+def test_init_installs_a_working_resolver_copy(env, tmp_path):
+    proc = subprocess.run([sys.executable, str(RESOLVER), "--init"], cwd=env,
+                          capture_output=True, text=True, check=True, env=_base_env(tmp_path))
+    installed = tmp_path / "xdg/chip-design-agents/digital/bin/memory_root.py"
+    assert installed.read_bytes() == RESOLVER.read_bytes()
+    assert f"resolver:    {installed} (installed)" in proc.stdout
+    again = subprocess.run([sys.executable, str(RESOLVER), "--init"], cwd=env,
+                           capture_output=True, text=True, check=True, env=_base_env(tmp_path))
+    assert "(up to date)" in again.stdout
+    # The copy resolves the same root from outside any checkout.
+    run = subprocess.run([sys.executable, str(installed)], cwd=env, capture_output=True,
+                         text=True, check=True, env=_base_env(tmp_path))
+    assert run.stdout.strip() == str(tmp_path / "xdg/chip-design-agents/digital/memory")
+
+
+def test_init_from_the_installed_copy_does_not_copy_onto_itself(env, tmp_path):
+    subprocess.run([sys.executable, str(RESOLVER), "--init"], cwd=env, check=True,
+                   capture_output=True, env=_base_env(tmp_path))
+    installed = tmp_path / "xdg/chip-design-agents/digital/bin/memory_root.py"
+    proc = subprocess.run([sys.executable, str(installed), "--init"], cwd=env,
+                          capture_output=True, text=True, check=True, env=_base_env(tmp_path))
+    assert "(up to date)" in proc.stdout
+
+
+# ── Distillation reminder ────────────────────────────────────────────────────
+
+def test_undistilled_counts_from_zero_and_from_the_mark(mr, tmp_path):
+    _write_records(tmp_path / "pd/experiences.jsonl", [{"run_id": str(i)} for i in range(12)])
+    _write_records(tmp_path / "sta/experiences.jsonl", [{"run_id": str(i)} for i in range(9)])
+    assert mr.undistilled(tmp_path) == [("pd", 12)]
+    assert mr.mark_distilled(tmp_path, "pd") == 12
+    assert mr.undistilled(tmp_path) == []
+    _write_records(tmp_path / "pd/experiences.jsonl", [{"run_id": str(i)} for i in range(22)])
+    assert mr.undistilled(tmp_path) == [("pd", 10)]
+
+
+def test_undistilled_tolerates_a_bad_state_file_and_a_shrunk_log(mr, tmp_path):
+    _write_records(tmp_path / "pd/experiences.jsonl", [{"run_id": str(i)} for i in range(10)])
+    (tmp_path / "pd" / mr.DISTILL_STATE).write_text("not json")
+    assert mr.undistilled(tmp_path) == [("pd", 10)]
+    (tmp_path / "pd" / mr.DISTILL_STATE).write_text('{"records": 50}')
+    assert mr.undistilled(tmp_path) == [("pd", 10)]
+
+
+def test_cli_reminds_on_stderr_only(env, tmp_path):
+    central = tmp_path / "xdg/chip-design-agents/digital/memory"
+    _write_records(central / "pd/experiences.jsonl", [{"run_id": str(i)} for i in range(10)])
+    proc = subprocess.run([sys.executable, str(RESOLVER)], cwd=env, capture_output=True,
+                          text=True, check=True, env=_base_env(tmp_path))
+    assert proc.stdout.strip() == str(central)
+    assert "memory-keeper" in proc.stderr and "pd (10)" in proc.stderr
+
+
+def test_distill_mark_distilled_resets_the_reminder(env, tmp_path):
+    central = tmp_path / "xdg/chip-design-agents/digital/memory"
+    _write_records(central / "pd/experiences.jsonl", [{"run_id": str(i)} for i in range(10)])
+    distill = RESOLVER.with_name("distill.py")
+    mark = subprocess.run([sys.executable, str(distill), "pd", "--mark-distilled"], cwd=env,
+                          capture_output=True, text=True, check=True, env=_base_env(tmp_path))
+    assert json.loads(mark.stdout) == {"domain": "pd", "marked_records": 10}
+    proc = subprocess.run([sys.executable, str(RESOLVER)], cwd=env, capture_output=True,
+                          text=True, check=True, env=_base_env(tmp_path))
+    assert proc.stderr == ""
