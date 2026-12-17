@@ -29,7 +29,7 @@ def run(adapter, monkeypatch, stdout="", stderr="", returncode=0):
     def fake_run(cmd, **kwargs):
         return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode)
 
-    monkeypatch.setattr(adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(adapter, "_run_in_own_group", lambda cmd, timeout: fake_run(cmd, timeout=timeout))
     return adapter._run_wrapper("/path/to/wrap-yosys.sh", "yosys", {}, 5)
 
 
@@ -82,11 +82,40 @@ def test_nonzero_exit_with_empty_stdout_is_fail(adapter, monkeypatch):
     assert out["exit_code"] == 2
 
 
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
+def test_timeout_kills_the_tool_the_wrapper_started(adapter, tmp_path):
+    """#162: on timeout the EDA tool the wrapper launched must die with it, not keep
+    running orphaned (and holding a licence)."""
+    import time
+
+    pidfile = tmp_path / "child.pid"
+    wrapper = tmp_path / "wrap-slow.sh"
+    wrapper.write_text(f"#!/bin/bash\nsleep 60 &\necho $! > {pidfile}\nwait\n")
+    wrapper.chmod(0o755)
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        adapter._run_in_own_group([str(wrapper)], 1)
+    # Killing only the wrapper leaves the child holding the output pipe, so the call
+    # would hang until the tool finished on its own.
+    assert time.monotonic() - started < 20, "timeout did not return until the tool ended"
+    child = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        os.kill(child, 9)
+        pytest.fail("the wrapper's child survived the timeout")
+
+
 def test_timeout_is_fail(adapter, monkeypatch):
     def fake_run(cmd, **kwargs):
         raise subprocess.TimeoutExpired(cmd, 5)
 
-    monkeypatch.setattr(adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(adapter, "_run_in_own_group", lambda cmd, timeout: fake_run(cmd, timeout=timeout))
     out = adapter._run_wrapper("/path/to/wrap-yosys.sh", "yosys", {}, 5)
     assert out["status"] == "FAIL"
     assert out["verified"] is False
@@ -97,7 +126,7 @@ def test_non_executable_wrapper_is_fail(adapter, monkeypatch):
     def fake_run(cmd, **kwargs):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(adapter, "_run_in_own_group", lambda cmd, timeout: fake_run(cmd, timeout=timeout))
     out = adapter._run_wrapper("/path/to/wrap-yosys.sh", "yosys", {}, 5)
     assert out["status"] == "FAIL"
     assert out["verified"] is False
@@ -119,7 +148,7 @@ def test_verilator_lint_mode_runs_the_lint_wrapper(adapter, monkeypatch):
         seen["cmd"] = cmd
         return SimpleNamespace(stdout="", stderr="", returncode=0)
 
-    monkeypatch.setattr(adapter.subprocess, "run", fake_run)
+    monkeypatch.setattr(adapter, "_run_in_own_group", lambda cmd, timeout: fake_run(cmd, timeout=timeout))
     adapter._run_wrapper(SIM_WRAPPER, "verilator", {"mode": "lint", "args": ["-Wall", "top.sv"]}, 5)
     wrapper, *args = seen["cmd"]
     assert Path(wrapper) == Path("/opt/tools/wrap-verilator-lint.sh")
