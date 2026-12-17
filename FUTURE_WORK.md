@@ -183,8 +183,11 @@ and the architecture orchestrator resumes at `perf_modelling` from the persisted
 candidates. The experience record carries `candidates_evaluated`,
 `winning_candidate_profile` and `refinement_of`. #135 Phase 1: the pipeline-orchestrator
 claims the request, dispatches architecture, marks downstream sign-offs stale and stops at a
-`refinement_replay` approval. Remaining (#135 Phase 2): RTL rework mode and the automatic
-replay chain with a convergence check and its own iteration cap. Original proposal below.
+`refinement_replay` approval. #150 (#135 Phase 2): once the user approves the replay, the
+pipeline-orchestrator runs the chain itself — RTL rework mode, then each invalidated domain in
+order, resumable across checkpoints and long PD/STA jobs — checks that the requester's
+constraint closed (escalating on divergence), and caps refinements with
+`max_arch_refinement_iterations`. Original proposal below.
 
 The architecture SKILL.md already mandates generating three candidates (conservative,
 balanced, aggressive) with a trade-off matrix. The gap is that candidates exist only

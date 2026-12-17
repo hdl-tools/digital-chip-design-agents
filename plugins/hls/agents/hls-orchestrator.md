@@ -229,9 +229,17 @@ those results were produced against the previous microarchitecture.
    other termination path leave it as it is. Never set or clear another domain's
    `stale_reason`.
 3. **The replay approval is the user's.** While `pending_approval.type` is
-   `"refinement_replay"`, never overwrite or clear it: the user clears it when the replay is
-   done. If your checkpoint gate fires meanwhile, halt as the gate says, but record the gate
-   in the `history[]` entry and your report only.
+   `"refinement_replay"`, never overwrite or clear it: the user approves it (and the
+   pipeline-orchestrator then clears it to start the replay chain) or clears it after
+   replaying by hand. If your checkpoint gate fires meanwhile, halt as the gate says, but
+   record the gate in the `history[]` entry and your report only.
+4. **Inside a replay chain.** When `refinement_replay.status` is `"running"` and its
+   `current_domain` is yours, the pipeline-orchestrator dispatched you as one step of the
+   chain. Run your full flow to sign-off; your checkpoint gate works as usual (once approved,
+   the chain resumes at your domain). If a hand-over job, an escalation or a gate stops you
+   short, leave `signoff` and `stale_reason` as they are and say exactly why in the terminal
+   `history[]` entry — the pipeline-orchestrator reads it to halt and later resume the chain.
+   Never write `refinement_replay` or `arch_refinement_iteration_count`.
 <!-- END SHARED:stale-signoff -->
 
 <!-- BEGIN SHARED:long-running-jobs (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->

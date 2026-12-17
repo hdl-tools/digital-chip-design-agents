@@ -2,6 +2,65 @@
 
 ## [Unreleased]
 
+### issue #150 (#135 Phase 2): an approved architecture refinement replays itself, and the pipeline checks that it closed the constraint
+
+Phase 1 stopped at a `refinement_replay` approval and left the user to re-run every
+invalidated domain by hand, and nothing checked whether the refinement fixed the constraint it
+was raised for or capped how often the architecture could be refined.
+
+#### Added
+
+- **Replay chain in the pipeline-orchestrator**: `start_replay → preflight_tools →
+  dispatch_replay_domain → check_replay_domain → check_convergence → replay_close`.
+  - **Gated start**: a replay runs only once the user approves it, with an
+    `approved_checkpoints[]` entry `{ "stage": "refinement_replay", "refinement_id": "<id>" }`
+    or by asking the pipeline-orchestrator to "approve refinement replay". An approval names the
+    refinement it approves, so an old approval never starts a new chain. Replaying by hand and
+    clearing `pending_approval` still works.
+  - **Tool preflight**: the infrastructure orchestrator's `tool_discovery`, report-only, for
+    every replay domain before any of them runs; a domain without a usable tool halts the chain
+    up front instead of after RTL, verification and synthesis were redone.
+  - **One domain at a time** in `replay_domains` order, each to full sign-off with its
+    `stale_reason` cleared. A `fix_request` opened during the chain goes through the existing
+    fix loop inside it.
+  - **Halt and resume**: a domain's checkpoint, a long PD/STA job it hands over, or an
+    escalation halts the chain (`halt_reason`); the next invocation resumes at
+    `current_domain`, never re-running a completed domain. A `running` chain idle for
+    `pipeline_config.replay_idle_minutes` (default 10) is treated as interrupted and resumed;
+    raise it for flows with a stage that runs longer than that without logging.
+  - **Convergence check** on the requester: constraint closed (`constraint_closed: true`);
+    the same `constraint_ref` failing again is divergence and escalates without another
+    architecture dispatch; a new request on a different constraint supersedes the chain.
+  - **Cap**: `arch_refinement_iteration_count`, incremented before each architecture dispatch
+    and reset when a chain converges, capped by `pipeline_config.max_arch_refinement_iterations`
+    (default 1); past the cap an open refinement escalates as `resource_limit`.
+- **RTL rework mode** (RTL orchestrator Behaviour Rule 12), entered with a `refinement_id`:
+  plans from the difference between the old and refined microarchitecture, records it in
+  `rtl.rework` (changed / added / removed / unchanged modules), re-implements only the changed
+  modules, re-runs every gate on the whole block with none skipped as unaffected, and escalates
+  `spec_gap` rather than reshaping an architecture it cannot implement.
+- **Schema**: top-level `refinement_replay` (`status` `running | halted | converged | diverged |
+  superseded`; a converged chain has no `current_domain` and `constraint_closed: true`, a
+  halted one a `halt_reason`, a diverged one `constraint_closed: false`),
+  `arch_refinement_iteration_count`, `pipeline_config.max_arch_refinement_iterations`,
+  `pipeline_config.replay_idle_minutes` (integer, at least 1),
+  `pending_approval.refinement_id`, and `refinement_id` required on a `refinement_replay`
+  approval. All optional, so `format_version` stays `"1.5"`.
+- **Examples**: `design_state.arch_refinement_replay_{halted,converged,diverged}.json`, and
+  negatives for a converged chain with a `current_domain`, a halted chain without a reason, an
+  unknown chain domain, and a replay approval without a `refinement_id`.
+- **Experience record and QoR**: `replay_domains_completed`, `replay_constraint_closed`,
+  `time_to_replay_converge`; outcomes `replay_halted | replay_converged | replay_diverged |
+  replay_superseded`; `replay_divergence_rate`.
+
+#### Changed
+
+- The shared Stale Sign-off section: the user approves the replay approval or clears it after
+  replaying by hand, and a new item 4 tells each domain how to behave as one step of a chain
+  (run to sign-off, explain any stop in the terminal `history[]` entry, never write the chain).
+- The pipeline-orchestrator's `maxTurns` rises from 40 to 80 for the chain's sequential
+  dispatches.
+
 ### issue #135 Phase 1: the pipeline dispatches an architecture refinement and marks what it obsoletes as stale
 
 Before this, a refinement flagged by synthesis, PD or STA (#35) waited for the user to re-invoke
@@ -58,7 +117,8 @@ architecture stayed `true`, where agents trusted them.
 #### Not changed
 
 - #135 Phase 2: RTL rework mode, the automatic replay chain, the convergence check on
-  `constraint_ref`, `max_arch_refinement_iterations` and mid-chain checkpoints.
+  `constraint_ref`, `max_arch_refinement_iterations` and mid-chain checkpoints (done in #150,
+  above).
 
 ### issue #136: the memory root resolves in a consumer project for every IDE, per-project memory is never orphaned silently, and memory-keeper is prompted
 
