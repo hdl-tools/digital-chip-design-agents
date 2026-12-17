@@ -8,7 +8,7 @@ model: sonnet
 effort: high
 maxTurns: 150
 skills:
-  - digital-chip-design-agents:dft
+  - chip-design-dft:dft
 ---
 
 You are the DFT Orchestrator.

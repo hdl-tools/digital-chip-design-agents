@@ -16,7 +16,7 @@ allowed-tools: Read, Write, Bash
 ## Invocation
 
 - **If invoked by a user** presenting a pipeline loop task: immediately spawn the
-  `digital-chip-design-agents:pipeline-orchestrator` agent and pass the full user
+  `chip-design-meta:pipeline-orchestrator` agent and pass the full user
   request and any available context. Do not execute stages directly.
 - **If invoked inside another orchestrator**: read `design_state.json`, summarise open
   `fix_requests[]`, and return — do not spawn subagents (anti-recursion rule).

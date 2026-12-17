@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 40
 skills:
-  - digital-chip-design-agents:infrastructure
+  - chip-design-infrastructure:infrastructure
 ---
 
 You are the Infrastructure Setup Orchestrator for chip design.
