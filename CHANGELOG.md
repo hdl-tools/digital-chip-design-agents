@@ -25,8 +25,9 @@ was raised for or capped how often the architecture could be refined.
     fix loop inside it.
   - **Halt and resume**: a domain's checkpoint, a long PD/STA job it hands over, or an
     escalation halts the chain (`halt_reason`); the next invocation resumes at
-    `current_domain`, never re-running a completed domain. A `running` chain idle for 10
-    minutes is treated as interrupted and resumed.
+    `current_domain`, never re-running a completed domain. A `running` chain idle for
+    `pipeline_config.replay_idle_minutes` (default 10) is treated as interrupted and resumed;
+    raise it for flows with a stage that runs longer than that without logging.
   - **Convergence check** on the requester: constraint closed (`constraint_closed: true`);
     the same `constraint_ref` failing again is divergence and escalates without another
     architecture dispatch; a new request on a different constraint supersedes the chain.
@@ -42,6 +43,7 @@ was raised for or capped how often the architecture could be refined.
   superseded`; a converged chain has no `current_domain` and `constraint_closed: true`, a
   halted one a `halt_reason`, a diverged one `constraint_closed: false`),
   `arch_refinement_iteration_count`, `pipeline_config.max_arch_refinement_iterations`,
+  `pipeline_config.replay_idle_minutes` (integer, at least 1),
   `pending_approval.refinement_id`, and `refinement_id` required on a `refinement_replay`
   approval. All optional, so `format_version` stays `"1.5"`.
 - **Examples**: `design_state.arch_refinement_replay_{halted,converged,diverged}.json`, and

@@ -255,7 +255,8 @@
     "max_arch_refinement_iterations": 1,
     "checkpoints": [
       "regression_signoff"
-    ]
+    ],
+    "replay_idle_minutes": 30
   },
   "arch_refinement_iteration_count": 1,
   "approved_checkpoints": [

@@ -2368,6 +2368,7 @@ def test_converged_chain_resets_the_counter():
     ("design_state.replay_approval_without_refinement_id.json", "refinement_id"),
     ("design_state.replay_halted_without_reason.json", "is not of type 'string'"),
     ("design_state.replay_bad_domain.json", "layout"),
+    ("design_state.replay_idle_minutes_zero.json", "less than the minimum of 1"),
 ])
 def test_replay_negative_examples_fail_for_the_stated_reason(name, needle):
     errors = list(_validator().iter_errors(json.loads(_read(EXAMPLES / "invalid" / name))))
@@ -2394,3 +2395,14 @@ def test_replay_chain_is_documented():
     assert "Architecture refinement **replay** (#135 Phase 2)" not in skill
     for doc in (MEMORY_README, REPO_ROOT / "FUTURE_WORK.md", REPO_ROOT / "CHANGELOG.md"):
         assert "#150" in _read(doc), _rel(doc)
+
+
+def test_replay_idle_window_is_configurable():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "`pipeline_config.replay_idle_minutes` (default 10 when absent)" in detect
+    chain_part = detect.split("check the replay chain", 1)[1].split("check the architecture refinement flag", 1)[0]
+    assert "10 minutes" not in chain_part, "the chain guard still hard-codes 10 minutes"
+    schema = json.loads(_read(SCHEMA))
+    idle = schema["properties"]["pipeline_config"]["properties"]["replay_idle_minutes"]
+    assert idle["type"] == "integer" and idle["minimum"] == 1
+    assert "`pipeline_config.replay_idle_minutes` (default 10)" in _flat(_read(PIPELINE_SKILL))

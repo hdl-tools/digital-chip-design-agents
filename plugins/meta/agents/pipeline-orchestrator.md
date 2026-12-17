@@ -71,9 +71,12 @@ If none is open, check the replay chain, `refinement_replay`:
   resume at `dispatch_replay_domain` for `current_domain` (skip `start_replay` and
   `preflight_tools`).
 - `status: "running"` and its `updated_at`, or the newest `history[]` entry of the
-  `current_domain`'s orchestrator timestamped after it, is within the last 10 minutes →
-  another pipeline run is driving the chain: exit with a warning.
-- `status: "running"` with no activity in the last 10 minutes → an earlier run was
+  `current_domain`'s orchestrator timestamped after it, is within the idle window →
+  another pipeline run is driving the chain: exit with a warning. The idle window is
+  `pipeline_config.replay_idle_minutes` (default 10 when absent). Raise it for flows with a
+  single stage that runs longer than that without logging, or a second run may dispatch the
+  same domain in parallel.
+- `status: "running"` with no activity in the idle window → an earlier run was
   interrupted. Atomic RMW: set `status: "halted"`, `halt_reason: "interrupted run; resumed
   at <current_domain>"`, then resume as for `halted`. Each domain re-runs in full, so
   resuming is safe.
@@ -572,7 +575,7 @@ Atomic read-modify-write of `design_state.json`:
 3. Upgrade `format_version` to `"1.5"` if absent or currently `"1.0"`, `"1.1"`, `"1.2"`, `"1.3"`, or `"1.4"`; preserve any higher version without downgrade.
 4. Update `cross_domain_iteration_count`.
 5. Update `pipeline_session_id` (set on session start; set to null on success signoff).
-6. Write `pipeline_config` if absent (default: `{ "max_cross_domain_iterations": 3 }`); never overwrite a user-supplied value.
+6. Write `pipeline_config` if absent (default: `{ "max_cross_domain_iterations": 3 }`); never overwrite a user-supplied value. Read `max_arch_refinement_iterations` (default 1) and `replay_idle_minutes` (default 10) from it, but never write them: an absent key means its default.
 7. Set `pending_approval` if escalating or at `refinement_handoff` (else leave unchanged).
 7a. Refinement branch only: the `refinement_request.status`/`claimed_at`, `arch_refinement_iteration_count` and `invalidate_downstream` keys (Behaviour Rule 4).
 7b. Replay chain only: `refinement_replay` (every stage that moves it), `arch_refinement_iteration_count` (reset at `replay_close`), and `pending_approval` (cleared at `start_replay`).

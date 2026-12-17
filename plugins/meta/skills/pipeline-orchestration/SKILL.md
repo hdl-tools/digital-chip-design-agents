@@ -559,7 +559,8 @@ replays the invalidated domains itself:
 4. **Halt and resume** — a domain's checkpoint, a long PD/STA job it hands over, or an
    escalation sets `status: "halted"` with `halt_reason`; the next invocation, once
    `pending_approval` is clear, resumes at `current_domain`. Completed domains never re-run.
-   A `running` chain idle for 10 minutes is treated as interrupted and resumed.
+   A `running` chain idle for `pipeline_config.replay_idle_minutes` (default 10) is treated as
+   interrupted and resumed; until then a second pipeline run exits rather than drive it too.
 5. **Convergence** — after the requester signs off: `constraint_closed: true` and the chain
    goes on. If the requester fails the same `constraint_ref` again (or re-requests a
    refinement on it), the chain is `diverged` and escalates, whatever the cap. A new request

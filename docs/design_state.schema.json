@@ -28,6 +28,11 @@
           "minimum": 0,
           "comment": "Architecture refinements dispatched before the pipeline-orchestrator escalates instead (#150). Default 1 when absent: one refinement per constraint failure, then a person decides."
         },
+        "replay_idle_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "comment": "Minutes without activity (refinement_replay.updated_at, or a history[] entry of the current domain's orchestrator) after which a running replay chain is taken as interrupted and resumed (#150). Default 10 when absent."
+        },
         "checkpoints": { "type": "array", "items": { "type": "string" } }
       }
     },
