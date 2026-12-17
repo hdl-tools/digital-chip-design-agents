@@ -15,7 +15,7 @@
     "arch_refinement_iteration_count": {
       "type": ["integer", "null"],
       "minimum": 0,
-      "comment": "Architecture refinements the pipeline-orchestrator has dispatched since the last replay chain converged (#150). Incremented before each architecture dispatch; reset to 0 only when a replay chain converges. Capped by pipeline_config.max_arch_refinement_iterations."
+      "comment": "Architecture refinements serviced in the current episode (#150, #154). Incremented when the pipeline-orchestrator claims a request, decremented when the claim ends unserviced (checkpoint release, abandoned or stale claim), reset to 0 when a replay chain converges or a serviced refinement was replayed by hand; kept after diverged or superseded. The user may reset it to 0. Capped by pipeline_config.max_arch_refinement_iterations."
     },
     "pipeline_session_id": { "type": ["string", "null"] },
     "pipeline_config": {
