@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 50
 skills:
-  - digital-chip-design-agents:hls
+  - chip-design-hls:hls
 ---
 
 You are the HLS Orchestrator.
