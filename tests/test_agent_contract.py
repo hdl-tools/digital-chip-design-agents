@@ -2613,6 +2613,77 @@ def test_questa_cdc_runs_under_qverify():
 def test_turn_budget_fits_the_loops_described(plugin, agent, floor):
     assert _max_turns(REPO_ROOT / "plugins" / plugin / "agents" / agent) >= floor
 # ---------------------------------------------------------------------------
+# #158: timing sign-off rules
+# ---------------------------------------------------------------------------
+
+STA_AGENT = REPO_ROOT / "plugins/sta/agents/sta-orchestrator.md"
+STA_SKILL = REPO_ROOT / "plugins/sta/skills/sta/SKILL.md"
+PD_AGENT = REPO_ROOT / "plugins/pd/agents/physical-design-orchestrator.md"
+PD_SKILL = REPO_ROOT / "plugins/pd/skills/physical-design/SKILL.md"
+SYN_SKILL = REPO_ROOT / "plugins/synthesis/skills/logic-synthesis/SKILL.md"
+TIMING_DOCS = (STA_SKILL, SYN_SKILL, REPO_ROOT / "docs/STA_Flow.md",
+               REPO_ROOT / "docs/Logic_Synthesis_Flow.md")
+
+
+@pytest.mark.parametrize("path", TIMING_DOCS, ids=_rel)
+def test_multicycle_hold_companion_is_n_minus_1(path):
+    for line in _read(path).splitlines():
+        if "-hold 1" in line or "–hold 1" in line:
+            assert "N = 2" in line or "N ≥ 3" in line, f"prescribes -hold 1: {line.strip()}"
+    assert "-hold N-1" in _read(path)
+
+
+@pytest.mark.parametrize("path", TIMING_DOCS, ids=_rel)
+def test_false_path_never_on_reset_release_or_cdc_data(path):
+    text = _read(path)
+    for bad in ("multi-clock crossings, test modes, async resets",
+                "multi-cycle paths, test modes, async resets",
+                "correct false_path or max_delay applied"):
+        assert bad not in text, bad
+
+
+def test_hold_targets_are_their_own_constraint_keys():
+    for path in (STA_AGENT, STA_SKILL, PD_AGENT, PD_SKILL):
+        text = _read(path)
+        assert "hold_ps_target" not in text
+        assert "hold_wns_ns_target" in text and "hold_tns_ns_target" in text, _rel(path)
+        for line in text.splitlines():
+            if line.lstrip("-| ").lower().startswith(("hold wns", "hold tns", "hold_wns", "hold_tns")):
+                assert "hold_wns_ns_target" in line or "hold_tns_ns_target" in line, line
+    defaults = _read(PIPELINE_SKILL)
+    assert '"hold_wns_ns_target": 0' in defaults and '"hold_tns_ns_target": 0' in defaults
+    arch = _read(REPO_ROOT / "plugins/architecture/agents/architecture-orchestrator.md")
+    assert '"hold_wns_ns_target": 0' in arch
+
+
+@pytest.mark.parametrize("path", (STA_AGENT, PD_AGENT), ids=_rel)
+def test_signoff_gates_on_electrical_and_other_timing_checks(path):
+    criteria = _read(path).split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0].lower()
+    for needle in ("max transition", "capacitance", "fanout", "crosstalk", "noise",
+                   "min pulse width", "clock-gating", "recovery", "test-mode", "not checked"):
+        assert needle in criteria.replace("_", " ").replace("clock gating", "clock-gating"), needle
+
+
+def test_sta_hands_ecos_to_pd_and_revalidates_revised_sdc():
+    rules = _read(STA_AGENT).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "ECO applied                  → multi_corner_analysis" not in rules
+    assert "invalid exceptions       → constraint_validation" in rules
+    assert "hand to PD" in rules and "re-extracted SPEF" in rules
+    eco = _read(STA_SKILL).split("## Stage: eco_guidance", 1)[1].split("\n## Stage", 1)[0]
+    assert "STA guides, PD implements" in eco
+    assert "→ Retime / add pipeline stage" not in eco
+    pd_rules = _read(PD_AGENT).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "ECO list handed over by the STA orchestrator" in pd_rules
+
+
+def test_pd_thresholds_scale_with_the_clock_and_cover_cts_and_congestion():
+    rules = _read(PD_AGENT).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "WNS < −0.5 ns" not in rules
+    assert "of the clock period" in rules
+    assert "- cts FAIL (hold slack < 0" in rules
+    assert "congestion overflow" in rules
+    placement = _read(PD_SKILL).split("## Stage: placement", 1)[1].split("\n## Stage", 1)[0]
+    assert "> −0.3 ns" not in placement and "of the clock period" in placement
 # #155: shared design_state contract between orchestrators
 # ---------------------------------------------------------------------------
 
