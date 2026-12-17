@@ -378,7 +378,10 @@ def main(argv: list[str] | None = None) -> int:
                          "memory root into the resolved one, never overwriting, then report.")
     args = ap.parse_args(argv)
 
-    root = resolve_memory_root(args.memory_root, create=True, seed=not args.no_seed,
+    # --init seeds below so that it can report what it seeded; seeding here first would
+    # leave it nothing to report ("seeded: (none — all present)" on a fresh root).
+    root = resolve_memory_root(args.memory_root, create=True,
+                               seed=not args.no_seed and not args.init,
                                warn=args.merge_from is None)
 
     if args.merge_from is not None:
@@ -398,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
         if report["skipped"]:
             print(f"skipped:     {', '.join(report['skipped'])}")
     elif args.init:
-        seeded = seed_if_absent(SEED_ROOT, root)
+        seeded = [] if args.no_seed else seed_if_absent(SEED_ROOT, root)
         moved = migrate_repo_local(SEED_ROOT, root)
         try:
             resolver_status = ("installed" if install_resolver() else "up to date")
@@ -406,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
             resolver_status = f"NOT installed: {exc}"
         print(f"memory root: {root}")
         print(f"flavor:      {FLAVOR}")
-        print(f"seeded:      {', '.join(seeded) if seeded else '(none — all present)'}")
+        print(f"seeded:      {', '.join(seeded) if seeded else ('(skipped: --no-seed)' if args.no_seed else '(none — all present)')}")
         print(f"migrated:    {', '.join(moved) if moved else '(none)'}")
         print(f"resolver:    {resolver_install_path()} ({resolver_status})")
     else:

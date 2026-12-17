@@ -52,7 +52,9 @@ def _write_records(path: Path, records: list[dict]) -> None:
 # ── Project memory detection ─────────────────────────────────────────────────
 
 def test_domains_cover_distill_domains_and_meta(mr, distill):
-    assert set(distill.VALID_DOMAINS) | {"meta"} == set(mr.DOMAINS)
+    # #162: meta is written by the pipeline orchestrator, so it must be distillable too.
+    assert "meta" in distill.VALID_DOMAINS
+    assert set(distill.VALID_DOMAINS) == set(mr.DOMAINS)
 
 
 def test_project_memory_found_in_cwd(mr, env):
@@ -236,6 +238,17 @@ def test_init_installs_a_working_resolver_copy(env, tmp_path):
     run = subprocess.run([sys.executable, str(installed)], cwd=env, capture_output=True,
                          text=True, check=True, env=_base_env(tmp_path))
     assert run.stdout.strip() == str(tmp_path / "xdg/chip-design-agents/digital/memory")
+
+
+def test_init_reports_what_it_seeded_on_a_fresh_root(env, tmp_path):
+    """#162: --init used to seed while resolving the root, then report nothing seeded."""
+    first = subprocess.run([sys.executable, str(RESOLVER), "--init"], cwd=env,
+                           capture_output=True, text=True, check=True, env=_base_env(tmp_path))
+    line = next(x for x in first.stdout.splitlines() if x.startswith("seeded:"))
+    assert "none" not in line and "synthesis" in line, line
+    again = subprocess.run([sys.executable, str(RESOLVER), "--init"], cwd=env,
+                           capture_output=True, text=True, check=True, env=_base_env(tmp_path))
+    assert "seeded:      (none — all present)" in again.stdout
 
 
 def test_init_from_the_installed_copy_does_not_copy_onto_itself(env, tmp_path):

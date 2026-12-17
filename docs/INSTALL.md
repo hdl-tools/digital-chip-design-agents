@@ -66,8 +66,18 @@ marketplace. First register the marketplace, then install the domains you need:
 /plugin marketplace add github:hdl-tools/digital-chip-design-agents
 ```
 
+**Always install `chip-design-infrastructure`.** It carries the memory resolver every
+orchestrator runs at session start; without it (and with no `CHIP_DESIGN_MEMORY_ROOT` set) the
+orchestrators stop before their first stage. Install `chip-design-meta` too if you want the
+pipeline-orchestrator to route fix requests and architecture refinements between domains.
+
+```text
+/plugin install chip-design-infrastructure@digital-chip-design-agents
+/plugin install chip-design-meta@digital-chip-design-agents
+```
+
 <details>
-<summary>Individual plugin install commands (click to expand)</summary>
+<summary>Domain plugin install commands (click to expand)</summary>
 
 ```text
 /plugin install chip-design-architecture@digital-chip-design-agents
@@ -106,7 +116,10 @@ bash /path/to/digital-chip-design-agents/install.sh --ide gemini
 # OpenCode — creates opencode.json in your project; use /mode chip-<domain> to activate
 bash /path/to/digital-chip-design-agents/install.sh --ide opencode
 
-# OpenAI Codex CLI — creates AGENTS.md in your project (or ~/.codex/instructions.md with --global)
+# OpenAI Codex CLI — writes AGENTS.md in your project (or $CODEX_HOME/AGENTS.md, default
+# ~/.codex/AGENTS.md, with --global). Only the block between the
+# digital-chip-design-agents BEGIN/END markers is ours; the rest of the file is kept.
+# An earlier release wrote ~/.codex/instructions.md, which Codex does not read: delete it.
 bash /path/to/digital-chip-design-agents/install.sh --ide codex
 
 # All IDEs at once (also installs Claude Code)
