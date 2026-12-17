@@ -222,6 +222,50 @@ def _select_wrapper(wrapper_path: str, tool: str, inputs: dict) -> str:
 
 VALID_STATUSES = ("PASS", "WARN", "FAIL")
 
+def _kill_group(proc: subprocess.Popen, grace_s: float = 5.0) -> None:
+    """Stop the wrapper and everything it started.
+
+    subprocess.run(timeout=...) kills only the direct child (the bash wrapper); the EDA
+    tool it launched keeps running, orphaned, possibly holding a licence. The wrapper is
+    started as a session leader, so its process group holds the whole job.
+    """
+    if os.name == "posix":
+        import signal
+        try:
+            pgid = os.getpgid(proc.pid)
+        except ProcessLookupError:
+            return
+        # SIGTERM lets the tool clean up; SIGKILL then takes whatever is left in the
+        # group, even when the wrapper itself already exited.
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(pgid, sig)
+            except ProcessLookupError:
+                return
+            try:
+                proc.wait(timeout=grace_s)
+            except subprocess.TimeoutExpired:
+                pass
+    else:
+        proc.kill()
+
+
+def _run_in_own_group(cmd: list, timeout: int) -> subprocess.CompletedProcess:
+    """subprocess.run(capture_output=True, text=True, timeout=...) that, on timeout,
+    kills the wrapper's whole process group before raising TimeoutExpired."""
+    kwargs = {"start_new_session": True} if os.name == "posix" else {}
+    with subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kwargs
+    ) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            proc.communicate()
+            raise
+        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
 def _run_wrapper(wrapper_path: str, tool: str, inputs: dict, timeout: int) -> dict:
     """
     Execute the wrapper script and return its parsed JSON output.
@@ -234,12 +278,7 @@ def _run_wrapper(wrapper_path: str, tool: str, inputs: dict, timeout: int) -> di
     print(f"[mcp-adapter] running: {' '.join(cmd)}", file=sys.stderr)
 
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        proc = _run_in_own_group(cmd, timeout)
         stdout = proc.stdout.strip()
         stderr_snippet = proc.stderr.strip()[:500] if proc.stderr else ""
 
