@@ -264,6 +264,10 @@ provides functional and architectural validation months before silicon.
 
 ### Sign-off Checklist
 - [ ] All clocks verified at correct frequency
+- [ ] Timing met: WNS ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) on every
+      clock at the recorded prototype frequency, from the routed timing report of the same
+      bitstream the driver tests and stress run used — a prototype that fails timing produces
+      intermittent failures that look like RTL or software bugs
 - [ ] CPU boots and reaches application code
 - [ ] All peripheral registers accessible
 - [ ] All driver tests pass on prototype

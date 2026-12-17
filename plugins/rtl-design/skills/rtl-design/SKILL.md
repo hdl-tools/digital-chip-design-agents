@@ -81,7 +81,9 @@ and synthesis handoff.
 ### Proprietary
 - **Synopsys SpyGlass** (`spyglass`, dialect `synopsys`) — lint, CDC, RDC, and clock-domain analysis
 - **Cadence JasperGold CDC** (`jg`, dialect `cadence`) — formal CDC verification
-- **Siemens Questa CDC** (`vsim`, dialect `siemens`) — CDC analysis and sign-off
+- **Siemens Questa CDC** (`qverify`, dialect `siemens`) — CDC analysis and sign-off; run in batch
+  as `qverify -c -do <script>` with `cdc run` in the script. `vsim` is the Questa simulator and
+  does not run CDC, so `vsim -version` succeeding says nothing about a CDC install
 
 ---
 

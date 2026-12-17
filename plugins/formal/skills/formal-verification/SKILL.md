@@ -181,7 +181,7 @@ assume property (@(posedge clk)
 |--------|---------|--------|
 | PROVEN | Holds for all reachable states | Log and continue |
 | CEX | Counterexample found | Analyse in `cex_analysis`; hand an RTL bug to the RTL flow, or fix the assumption |
-| VACUOUS | Antecedent never fires | Fix assumption or property |
+| VACUOUS | Antecedent never fires | Fix assumption or property at `environment_setup` — an environment/property defect (`functional`), not a tool error |
 | INCONCLUSIVE | Bound too small or state space too large | Increase bound / abstract |
 | UNREACHABLE | Cover never reachable | Verify or waive |
 
@@ -212,7 +212,8 @@ assume property (@(posedge clk)
    `design_state.fix_requests[]` (`failure_class=formal_cex`, CEX trace path, the property that
    failed) and stop; the RTL flow applies the fix under its own lint rules and FPV is re-run on
    the result. Counts as an RTL bug, not a formal bug
-3. Assumption bug: tighten assumption → re-run vacuity check
+3. Assumption bug: correct the assumption at `environment_setup` (orchestrator loop-back,
+   `functional`) → re-run vacuity check → re-run `fpv_run`
 4. False CEX from under-constraining: document clearly before adding assumption
 5. Never waive a CEX without root cause
 6. A CEX must not be cleared by narrowing the environment. Before adding or tightening an

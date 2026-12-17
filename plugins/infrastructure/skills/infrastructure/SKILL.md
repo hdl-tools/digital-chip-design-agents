@@ -117,6 +117,7 @@ role to fill the field: a `null` cannot produce a false conflict.
 | Cadence Modus Test | `modus` | `atpg` | `cadence` | none — UNVERIFIED |
 | Siemens Tessent | `tessent` | `atpg` | `siemens` | none — UNVERIFIED |
 | Synopsys SpyGlass | `spyglass` | `lint_cdc` | `synopsys` | none — UNVERIFIED |
+| Siemens Questa CDC | `qverify` | `lint_cdc` | `siemens` | none — UNVERIFIED (`vsim` on PATH does not show it is installed) |
 | Xilinx Vitis HLS | `vitis_hls` | `hls` | `xilinx` | none — UNVERIFIED |
 | Cadence Stratus | `stratus` | `hls` | `cadence` | none — UNVERIFIED |
 | Siemens Catapult | `catapult` | `hls` | `siemens` | none — UNVERIFIED |
@@ -216,9 +217,10 @@ however similar their purpose. `environment_validation` reports such coexistence
 **Single-member roles are intentional, not an oversight** — each is a role whose only
 plausible peers are already claimed by their primary role, so the role can never produce a
 dialect-conflict WARN today:
-- `lint_cdc` holds only `spyglass`. `jg` and `vsim` also do clock-domain-crossing work, but
-  `jg` is recorded under `formal` and `vsim` under `rtl_simulator` — a tool carries one
-  `role` in `tool-status.json`, and each already does its primary job elsewhere.
+- `lint_cdc` holds `spyglass` (synopsys) and `qverify` (siemens, Questa CDC): two dialects whose
+  constraint and waiver files are not interchangeable. `jg` also does clock-domain-crossing
+  work but is recorded under `formal` — a tool carries one `role` in `tool-status.json`. Questa
+  CDC runs under `qverify`, not the simulator `vsim`, so the two are separate rows.
 - `mem_compiler` holds only `artisan`. Synopsys's memory compiler shares a binary with
   `siliconsmart`, which is recorded under `characterisation` — the job that binary performs.
 - `extraction` holds `StarXtract` (synopsys) and `quantus` (cadence): two dialects, and their
@@ -707,6 +709,7 @@ user's login shell, but a user re-running by hand may be in either `bash` or `tc
 | `dc_shell` | `design-compiler`, `synopsys/dc`, `dc_shell` |
 | `innovus` | `innovus`, `cadence/innovus`, `cadence-innovus` |
 | `vsim` | `questa`, `questasim`, `mentor/questa` |
+| `qverify` | `questa_cdc`, `questa-cdc`, `qverify`, `questa_static`, `questa-static` |
 | `urg` | `vcs`, `synopsys-vcs`, `synopsys/vcs` |
 | `imc` | `imc`, `vmanager`, `xcelium`, `cadence/xcelium` |
 | `pt_shell` | `primetime`, `synopsys/pt`, `pt_shell` |

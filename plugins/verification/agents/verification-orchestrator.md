@@ -77,9 +77,14 @@ yourself; tell the user which one would help.
 ## Loop-Back Rules
 - uvm_tb_build FAIL (build errors)                  → uvm_tb_build       (max 3×) `tool_error`
 - directed_tests: DUT bug found                     → write fix_request (status=open, failure_class=functional|protocol) → ESCALATE awaiting pipeline-orchestrator `functional`
-- coverage_analysis: functional_coverage < 100%     → constrained_random  (max 5×) `coverage_gap`
-- coverage_analysis: code_line_coverage < 95%       → directed_tests      (max 3×) `coverage_gap`
-- regression_signoff FAIL (failure rate > 0%)       → constrained_random  (max 3×) `functional`
+- coverage_analysis: functional coverage < `coverage.functional_pct` (default 100%) → constrained_random (max 5×) `coverage_gap`
+- coverage_analysis: line or branch coverage < `coverage.line_pct` / `coverage.branch_pct` (defaults 95% / 90%) → directed_tests (max 3×) `coverage_gap`
+- coverage_analysis: FSM state or transition coverage < `coverage.fsm_state_pct` / `coverage.fsm_transition_pct` (defaults 100% / 95%) → directed_tests (max 3×) `coverage_gap` — an unreached state or arc needs a test that drives it, not more seeds
+- coverage_analysis: toggle coverage < `coverage.toggle_pct` (default 85%) → constrained_random (max 3×) `coverage_gap` — a bit constant by design (tie-off, unused field) is excluded with a recorded reason, not chased
+- coverage_analysis: assertion-triggered coverage < `coverage.assertion_pct` (default 100%) → directed_tests (max 3×) `coverage_gap` — an assertion whose antecedent never fires checks nothing
+- regression_signoff FAIL (failure rate > 0%, triaged DUT bug) → write fix_request (status=open, failure_class=functional|protocol) → ESCALATE awaiting pipeline-orchestrator `functional` — every failing test is triaged first (Behaviour Rule 15); a failing test is a bug, never a reason for more seeds
+- regression_signoff FAIL (failure rate > 0%, triaged testbench bug: checker, scoreboard, reference model, sequence or illegal constraint) → uvm_tb_build (max 3×) `functional`, then re-run the failing tests with their recorded seeds before the full regression
+- regression_signoff FAIL (failure rate > 0%, not reproducible with the recorded seed and command) → regression_signoff (max 1×) `tool_error`; still not reproducible → escalate `input_setup` naming the seed, command and log that could not be replayed
 - simulator_portability FAIL (tool-dialect compile error, or a flag missing from the translation include) → simulator_portability (max 3×) `tool_error`
 - simulator_portability: RTL defect (LRM violation the new simulator rejects) → write fix_request (status=open, failure_class=functional) → ESCALATE awaiting pipeline-orchestrator `functional`
 - simulator_portability FAIL (cross-simulator result difference not yet root-caused) → simulator_portability (max 3×) `functional`
@@ -87,13 +92,25 @@ yourself; tell the user which one would help.
 - simulator_portability FAIL (reference simulator's `make -n` output changed) → simulator_portability (max 2×) `tool_error`
 - simulator_portability / regression_signoff FAIL (license checkout smoke fails or times out) → escalate `tool_missing` (no license seat: name the feature and server; nothing was simulated)
 - regression_signoff FAIL (port mode, failure rate > 0%) → simulator_portability (max 3×) `functional` — port mode never loops to constrained_random
-- coverage_analysis WARN (report-only mode, coverage below target) → proceed `coverage_gap` — the two coverage_analysis loop-backs above do not fire in report-only mode (Behaviour Rule 14)
+- coverage_analysis WARN (report-only mode, coverage below target) → proceed `coverage_gap` — none of the coverage_analysis loop-backs above fires in report-only mode (Behaviour Rule 14)
 
 ## Sign-off Criteria
-- functional_coverage_pct: 100
+- functional_coverage_pct: >= design_state.constraints.coverage.functional_pct (default: 100)
+- line_coverage_pct: >= design_state.constraints.coverage.line_pct (default: 95)
+- branch_coverage_pct: >= design_state.constraints.coverage.branch_pct (default: 90)
+- toggle_coverage_pct: >= design_state.constraints.coverage.toggle_pct (default: 85)
+- fsm_state_coverage_pct: >= design_state.constraints.coverage.fsm_state_pct (default: 100)
+- fsm_transition_coverage_pct: >= design_state.constraints.coverage.fsm_transition_pct (default: 95)
+- assertion_coverage_pct: >= design_state.constraints.coverage.assertion_pct (default: 100)
 - regression_failures: 0
 - open_p0_bugs: 0
 - uvm_fatal_count: 0
+
+Code-coverage figures are measured on the merged database after recorded exclusions, scoped to the
+DUT (testbench and models excluded). A metric the simulator cannot collect (Verilator has no
+FSM or branch metric of its own) is not a pass: close it with functional coverpoints or SVA covers
+on the FSM states, arcs and branches, name the substitution in the stage `reason`, or report the
+criterion NOT RUN (Reporting Contract item 7).
 
 ## Stage Agent Output Format
 Each stage must return:
@@ -125,7 +142,8 @@ Each stage must return:
 11. Never make a failing test pass by weakening the check: do not loosen a scoreboard comparison, disable or waive an assertion, or constrain stimulus away from the failing case unless the stimulus was illegal per the spec. State which it was in the stage `reason`.
 12. Port mode: when the request is to run an existing, passing testbench on a simulator it does not yet run on, enter at `simulator_portability` (Stage Sequence, port-mode line) and follow that stage's rules: one SIM-gated shared make include, the reference simulator's `make -n` output byte-identical (`cmp -s`), one `SIM_BUILD` per simulator, a negative control per simulator before any PASS is trusted, verdicts from `wrap-cocotb-results.sh` and never from `make`'s exit code, staged smoke-then-full scope, and skip sets matched against the reference. A compile error the reference simulator accepted is classified (RTL defect / TB defect / tool dialect) before anything changes; an RTL defect goes to the fix_request path of Behaviour Rule 4, never to a testbench or flag workaround.
 13. Long regressions and the turn budget: a regression that will not finish inside a few check intervals is launched in the background in shards no larger than the recorded job bound (`regression_signoff` rule 2), each with its own `SIM_BUILD`, log and `results.xml`. After every shard launch and completion, update `memory/verification/run_state.md` (shard id, simulator, command, log, results path, counts) before doing anything else, so a resumed session continues from it: on start, read `run_state.md`, skip shards marked complete, and re-launch only pending or failed ones. Never poll a running job turn after turn: rely on the background job's completion notification, or spend one turn on one bounded wait (`timeout N bash -c 'while ...; do sleep 30; done'`) — foreground `sleep` may be blocked and each poll costs a turn. When fewer than 15 turns remain, stop launching shards, write `run_state.md`, the experience record (Behaviour Rule 5) and the hand-off per Long-Running Jobs item 4.
-14. Coverage review vs closure: when the user asks to review, audit or list coverage holes rather than close them, set `mode: report_only_coverage` in `run_state.md` and say `coverage_mode: report_only` in the stage `reason`. In that mode the two `coverage_analysis` loop-backs (functional < 100 % → `constrained_random`, line < 95 % → `directed_tests`) do not fire, no test, constraint or waiver is written unless the user then asks, and the stage output is the ranked hole list defined in the skill's `coverage_analysis` report-only mode. Coverage below target is a WARN (`coverage_gap`) that never sets sign-off.
+14. Coverage review vs closure: when the user asks to review, audit or list coverage holes rather than close them, set `mode: report_only_coverage` in `run_state.md` and say `coverage_mode: report_only` in the stage `reason`. In that mode none of the `coverage_analysis` loop-backs (functional → `constrained_random`; line, branch, FSM and assertion → `directed_tests`; toggle → `constrained_random`) fires, no test, constraint or waiver is written unless the user then asks, and the stage output is the ranked hole list defined in the skill's `coverage_analysis` report-only mode. Coverage below target is a WARN (`coverage_gap`) that never sets sign-off.
+15. Regression triage: a `regression_signoff` failure is never answered with more random seeds. For each failing test, reproduce it with its recorded seed and command, then classify it from the waveform and log as a DUT bug (route per Behaviour Rule 4), a testbench bug (fix it at `uvm_tb_build` and re-run that test with the same seed before the full regression), or not reproducible (re-run once; then escalate `input_setup` naming what could not be replayed). Record each failing test's class, evidence and owner in the regression report. A failure waived as a known bug names its open `fix_request.id`; a waiver without one is an unexplained failure.
 
 <!-- BEGIN SHARED:failure-classification (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Failure Classification & Retry Strategy

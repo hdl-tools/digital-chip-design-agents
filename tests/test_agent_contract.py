@@ -1518,7 +1518,7 @@ def test_verification_port_mode_is_a_defined_stage():
 def test_verification_report_only_coverage_suppresses_loop_backs():
     agent = _flat(_read(VERIF_AGENT))
     assert "report_only" in agent
-    assert "the two `coverage_analysis` loop-backs" in agent
+    assert "none of the `coverage_analysis` loop-backs" in agent
     cov = _flat(_stage_sections(_read(VERIF_SKILL))["coverage_analysis"])
     for clause in ("Report-only mode", "-cm_name", "-covtest", "overwrite silently",
                    "wrap-urg.sh", "wrap-imc.sh", "verilator_coverage",
@@ -2494,6 +2494,124 @@ def test_tool_missing_example_validates_and_holds_chain_invariants():
     assert state["refinement_replay"]["completed_domains"] == []
 
 
+# --- Issue #160: verification triage and coverage, formal routes, other sign-offs, turns ---
+
+FPGA_AGENT = REPO_ROOT / "plugins" / "fpga" / "agents" / "fpga-orchestrator.md"
+FPGA_SKILL = REPO_ROOT / "plugins" / "fpga" / "skills" / "fpga-emulation" / "SKILL.md"
+
+
+def _signoff_block(text: str) -> str:
+    return text.split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0]
+
+
+def _max_turns(path: Path) -> int:
+    return int(re.search(r"^maxTurns:\s*(\d+)", _read(path), re.M).group(1))
+
+
+def test_regression_failure_is_triaged_not_reseeded():
+    """A failing regression test is a bug. Looping it back to constrained_random
+    (issue #160) answers a bug with more seeds."""
+    agent = _read(VERIF_AGENT)
+    rows = [r for r in agent.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0].splitlines()
+            if r.strip()]
+    for row in rows:
+        if row.startswith("- regression_signoff FAIL (failure rate"):
+            target = row.split("→", 1)[1]
+            assert not target.strip().startswith("constrained_random"), row
+    triaged = [r for r in rows if r.startswith("- regression_signoff FAIL (failure rate > 0%, ")]
+    assert len(triaged) == 3, "DUT bug, testbench bug and not-reproducible routes"
+    flat = _flat(agent)
+    assert "uvm_tb_build (max 3×) `functional`" in flat
+    assert "15. Regression triage" in flat and "never answered with more random seeds" in flat
+    skill = _flat(_stage_sections(_read(VERIF_SKILL))["regression_signoff"])
+    assert "Triage every failure before any re-run" in skill
+    assert "Failure triage log" in skill
+
+
+def test_verification_signoff_covers_every_skill_coverage_target():
+    """The agent signed off on functional coverage alone while the skill also
+    requires line, branch, toggle, FSM and assertion coverage (issue #160)."""
+    signoff = _signoff_block(_read(VERIF_AGENT))
+    for key, constraint in (("functional_coverage_pct", "functional_pct"),
+                            ("line_coverage_pct", "line_pct"),
+                            ("branch_coverage_pct", "branch_pct"),
+                            ("toggle_coverage_pct", "toggle_pct"),
+                            ("fsm_state_coverage_pct", "fsm_state_pct"),
+                            ("fsm_transition_coverage_pct", "fsm_transition_pct"),
+                            ("assertion_coverage_pct", "assertion_pct")):
+        assert f"- {key}: >= design_state.constraints.coverage.{constraint}" in signoff, key
+        assert f"constraints.coverage.{constraint}" in _read(VERIF_SKILL), constraint
+
+
+def test_every_coverage_metric_has_a_loop_back_route():
+    rows = _loop_back_rows(_read(VERIF_AGENT))
+    cov = [r for r in rows if r.startswith("- coverage_analysis:")]
+    for metric in ("functional_pct", "line_pct", "branch_pct", "toggle_pct",
+                   "fsm_state_pct", "fsm_transition_pct", "assertion_pct"):
+        hit = [r for r in cov if f"coverage.{metric}" in r]
+        assert hit, f"no coverage_analysis loop-back for coverage.{metric}"
+        assert all("`coverage_gap`" in r for r in hit)
+    fsm = next(r for r in cov if "fsm_state_pct" in r)
+    assert fsm.split("→", 1)[1].strip().startswith("directed_tests")
+
+
+def test_formal_assumption_cex_routes_to_environment_setup():
+    rows = _loop_back_rows(_read(FORMAL_AGENT))
+    assert any(r.startswith("- fpv_run: CEX found") and "→ cex_analysis" in r for r in rows)
+    assumption = [r for r in rows if r.startswith("- cex_analysis:") and "assumption" in r]
+    assert assumption, "no cex_analysis row for an assumption-caused CEX"
+    assert "→ environment_setup" in assumption[0]
+    assert "`tool_error`" not in assumption[0]
+    rtl = [r for r in rows if r.startswith("- cex_analysis: CEX is an RTL bug")]
+    assert rtl and "fix_request" in rtl[0] and "formal_cex" in rtl[0]
+
+
+def test_vacuous_proof_is_an_environment_defect_not_a_tool_error():
+    rows = _loop_back_rows(_read(FORMAL_AGENT))
+    vac = [r for r in rows if "vacuous" in r]
+    assert vac
+    for row in vac:
+        assert "`tool_error`" not in row, row
+        assert "`functional`" in row, row
+    assert "never `tool_error`" in _read(FORMAL_AGENT)
+
+
+def test_synthesis_signoff_matches_the_skill_checklist():
+    signoff = _signoff_block(_read(SYNTH_AGENT))
+    for key in ("wns_ns:", "tns_ns: >= design_state.constraints.timing.tns_ns_target",
+                "area_um2: <= design_state.constraints.area.area_um2",
+                "power_mw: <= design_state.constraints.power.power_mw",
+                "black_boxes: 0", "combinational_loops: 0", "unmapped_cells: 0"):
+        assert key in signoff, key
+    rows = _loop_back_rows(_read(SYNTH_AGENT))
+    assert any("combinational loop" in r and "escalate" in r for r in rows)
+    assert any("power > budget" in r for r in rows)
+    assert any("TNS < target" in r for r in rows)
+
+
+def test_fpga_signoff_requires_timing_closure_at_prototype_clock():
+    signoff = _signoff_block(_read(FPGA_AGENT))
+    assert "timing_met: true" in signoff and "prototype frequency" in signoff
+    proto = _flat(_stage_sections(_read(FPGA_SKILL))["proto_signoff"])
+    assert "Timing met" in proto
+    rows = _loop_back_rows(_read(FPGA_AGENT))
+    synth = [r for r in rows if r.startswith("- fpga_synthesis FAIL (WNS")]
+    assert synth and "wns_ns_target" in synth[0], "WNS between the target and -0.5 ns had no route"
+
+
+def test_questa_cdc_runs_under_qverify():
+    for path in (RTL_AGENT, RTL_SKILL):
+        text = _read(path)
+        line = next(l for l in text.splitlines() if "Questa CDC" in l)
+        assert "`qverify`" in line and "(`vsim`," not in line, _rel(path)
+
+
+@pytest.mark.parametrize("plugin,agent,floor", [
+    ("sta", "sta-orchestrator.md", 120),
+    ("formal", "formal-orchestrator.md", 80),
+])
+def test_turn_budget_fits_the_loops_described(plugin, agent, floor):
+    assert _max_turns(REPO_ROOT / "plugins" / plugin / "agents" / agent) >= floor
 # ---------------------------------------------------------------------------
 # #159: DFT order and sign-off
 # ---------------------------------------------------------------------------
