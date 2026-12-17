@@ -2,6 +2,64 @@
 
 ## [Unreleased]
 
+### issue #135 Phase 1: the pipeline dispatches an architecture refinement and marks what it obsoletes as stale
+
+Before this, a refinement flagged by synthesis, PD or STA (#35) waited for the user to re-invoke
+architecture and then every downstream domain by hand, and the downstream sign-offs from the old
+architecture stayed `true`, where agents trusted them.
+
+#### Added
+
+- **Refinement branch in the pipeline-orchestrator**: `claim_refinement → dispatch_architecture →
+  invalidate_downstream → refinement_handoff`, entered when no `fix_request` is open (open ones
+  always go first, and the branch also follows a converged fix loop).
+  - **Claim**: `refinement_request.status = "claimed"` with `claimed_at`. A claim with activity
+    in the last 10 minutes (`claimed_at`, or a later per-stage `history[]` entry from the
+    architecture orchestrator, so a long refinement keeps its claim) blocks a second pipeline
+    run; a claim with no recent activity is marked `abandoned` and escalated, never
+    re-dispatched silently.
+  - **Dispatch**: the architecture orchestrator, blocking. Success is read from state (the
+    request archived in `refinement_history[]`), not from the child's report. An `arch_signoff`
+    checkpoint halt releases the claim; any other unclosed exit marks the request `abandoned`
+    and escalates with the request's `failure_class` and what to do next. Nothing is invalidated
+    then.
+  - **Invalidate**: for each of `rtl`, `verification_status`, `synthesis`, `dft`, `sta`, `pd`
+    that is present: `signoff=false` (and `sim_signoff`/`formal_signoff`), plus a
+    `stale_reason` naming the refinement. A narrow exception to the ownership rule; nothing
+    else is touched.
+  - **Hand off**: `pending_approval.type: "refinement_replay"` with the domains to re-run in a
+    fixed order, the new `selected_candidate`, `constraint_ref` and `measured`. No replay runs
+    unattended.
+- **Stale Sign-off** shared section in every domain orchestrator except meta and architecture: a
+  non-null `stale_reason` means not signed off and is never consumed as a signed-off input; a
+  domain clears its own `stale_reason` only in the write that signs it off again; a
+  `refinement_replay` approval is never overwritten or cleared by a domain.
+- **Schema** (additive, `format_version` stays `1.5`): `refinement_request.status` (`open |
+  claimed | serviced | abandoned`, absent = `open`) and `claimed_at` (required when claimed);
+  `refinement_history[].status: "serviced"`; `pending_approval.type: "refinement_replay"` with
+  its required fields; a `domainSignoff` definition for the six domain keys in which a
+  `stale_reason` forces `signoff` (and the verification flags) to `false`.
+- **Examples**: `design_state.arch_refinement_claimed.json`,
+  `design_state.arch_refinement_replay.json`; negative examples for a bad request status, a
+  claim without `claimed_at`, and a stale state still signed off.
+- **QoR / memory**: the meta experience record gains `key_metrics.arch_refinement_count`,
+  `time_to_refinement_close` and `invalidated_domains`, and the outcome
+  `refinement_handed_off`.
+
+#### Changed
+
+- The requesters' Architecture Refinement Request section writes `"status": "open"`, leaves a
+  claimed or abandoned request alone, and says the pipeline-orchestrator, not the requester,
+  handles re-entry.
+- The architecture orchestrator enters refinement mode for an `open`, `claimed` or status-less
+  request, refuses an `abandoned` one, never changes the status itself, and archives the request
+  with `status: "serviced"`.
+
+#### Not changed
+
+- #135 Phase 2: RTL rework mode, the automatic replay chain, the convergence check on
+  `constraint_ref`, `max_arch_refinement_iterations` and mid-chain checkpoints.
+
 ### issue #136: the memory root resolves in a consumer project for every IDE, per-project memory is never orphaned silently, and memory-keeper is prompted
 
 #### Fixed

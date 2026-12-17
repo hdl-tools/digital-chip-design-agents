@@ -237,6 +237,29 @@ These rules apply to every stage and take precedence over keeping the flow movin
    `resource_limit` — the cap was not reached.
 <!-- END SHARED:stage-gating -->
 
+<!-- BEGIN SHARED:stale-signoff (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+## Stale Sign-off
+After an architecture refinement, the pipeline-orchestrator sets `signoff: false` (and
+`sim_signoff`/`formal_signoff: false` under `verification_status`) plus a `stale_reason` on
+each of `rtl`, `verification_status`, `synthesis`, `dft`, `sta` and `pd` that was present:
+those results were produced against the previous microarchitecture.
+
+1. **Another domain's state.** A non-null `stale_reason` means *not signed off*, whatever its
+   other fields say (a netlist path, coverage figures, `lint_clean`). Never consume it as a
+   signed-off input. If your flow needs it signed off, that domain has to be re-run first:
+   escalate under Stage Gating item 4, naming the stale domain and quoting its
+   `stale_reason` in the terminal `history[]` `reason` and in your report.
+2. **Your own state.** If your domain key carries a `stale_reason`, this run replays your
+   domain against the refined architecture: say so in your report. Clear it (set it to
+   `null`) in the same atomic write that sets your `signoff` to `true`, and only then; on any
+   other termination path leave it as it is. Never set or clear another domain's
+   `stale_reason`.
+3. **The replay approval is the user's.** While `pending_approval.type` is
+   `"refinement_replay"`, never overwrite or clear it: the user clears it when the replay is
+   done. If your checkpoint gate fires meanwhile, halt as the gate says, but record the gate
+   in the `history[]` entry and your report only.
+<!-- END SHARED:stale-signoff -->
+
 <!-- BEGIN SHARED:long-running-jobs (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Long-Running Jobs
 Builds, simulations, and PD/formal/verification flows routinely exceed a single turn.

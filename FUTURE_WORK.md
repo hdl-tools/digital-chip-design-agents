@@ -181,8 +181,10 @@ Implemented: candidates persist to `architecture.candidates[]`. Synthesis, PD an
 `architecture.refinement_needed` plus `refinement_request` on an architecture-level gap,
 and the architecture orchestrator resumes at `perf_modelling` from the persisted
 candidates. The experience record carries `candidates_evaluated`,
-`winning_candidate_profile` and `refinement_of`. Remaining (V2): the pipeline-orchestrator
-does not auto-dispatch architecture on the flag. Original proposal below.
+`winning_candidate_profile` and `refinement_of`. #135 Phase 1: the pipeline-orchestrator
+claims the request, dispatches architecture, marks downstream sign-offs stale and stops at a
+`refinement_replay` approval. Remaining (#135 Phase 2): RTL rework mode and the automatic
+replay chain with a convergence check and its own iteration cap. Original proposal below.
 
 The architecture SKILL.md already mandates generating three candidates (conservative,
 balanced, aggressive) with a trade-off matrix. The gap is that candidates exist only

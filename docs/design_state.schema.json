@@ -29,8 +29,16 @@
           "required": ["type"],
           "additionalProperties": true,
           "properties": {
-            "type": { "enum": ["checkpoint", "escalation", "constraint_gap"] }
-          }
+            "type": { "enum": ["checkpoint", "escalation", "constraint_gap", "refinement_replay"] },
+            "replay_domains": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "enum": ["rtl-design", "verification", "formal", "synthesis", "dft", "sta", "pd"] }
+            }
+          },
+          "comment": "refinement_replay is set by the pipeline-orchestrator after an architecture refinement closed and downstream sign-offs were invalidated. It names the domains to re-run, in order; no replay runs unattended.",
+          "if": { "properties": { "type": { "const": "refinement_replay" } } },
+          "then": { "required": ["replay_domains", "selected_candidate", "constraint_ref", "measured"] }
         }
       ]
     },
@@ -45,6 +53,21 @@
     },
     "constraints": { "type": "object", "additionalProperties": true },
     "architecture": { "$ref": "#/$defs/architecture" },
+    "rtl": { "$ref": "#/$defs/domainSignoff" },
+    "verification_status": {
+      "allOf": [
+        { "$ref": "#/$defs/domainSignoff" },
+        {
+          "comment": "A stale verification state clears every sign-off flag it carries.",
+          "if": { "required": ["stale_reason"], "properties": { "stale_reason": { "type": "string" } } },
+          "then": { "properties": { "sim_signoff": { "const": false }, "formal_signoff": { "const": false } } }
+        }
+      ]
+    },
+    "synthesis": { "$ref": "#/$defs/domainSignoff" },
+    "dft": { "$ref": "#/$defs/domainSignoff" },
+    "sta": { "$ref": "#/$defs/domainSignoff" },
+    "pd": { "$ref": "#/$defs/domainSignoff" },
     "fix_requests": {
       "type": "array",
       "items": { "$ref": "#/$defs/fixRequest" }
@@ -60,6 +83,17 @@
   },
   "$defs": {
     "confidence": { "enum": ["high", "medium", "low"] },
+    "domainSignoff": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "signoff": { "type": "boolean" },
+        "stale_reason": { "type": ["string", "null"] }
+      },
+      "comment": "stale_reason is set by the pipeline-orchestrator when an architecture refinement invalidates this domain's results, and cleared (null) by the domain's own orchestrator when it signs off again. A non-null stale_reason requires signoff=false.",
+      "if": { "required": ["stale_reason"], "properties": { "stale_reason": { "type": "string" } } },
+      "then": { "required": ["signoff"], "properties": { "signoff": { "const": false } } }
+    },
     "architecture": {
       "type": "object",
       "additionalProperties": true,
@@ -78,7 +112,8 @@
             "allOf": [
               { "$ref": "#/$defs/archRefinementRequest" },
               { "required": ["serviced_by_run"],
-                "properties": { "serviced_by_run": { "type": "string" }, "outcome": { "type": ["string", "null"] } } }
+                "properties": { "serviced_by_run": { "type": "string" }, "outcome": { "type": ["string", "null"] },
+                                "status": { "const": "serviced" } } }
             ]
           }
         }
@@ -115,8 +150,13 @@
         "constraint_ref": { "type": ["string", "null"] },
         "measured": { "type": ["string", "null"] },
         "reason": { "type": "string" },
-        "evidence_path": { "type": ["string", "null"] }
-      }
+        "evidence_path": { "type": ["string", "null"] },
+        "status": { "enum": ["open", "claimed", "serviced", "abandoned"] },
+        "claimed_at": { "type": ["string", "null"] }
+      },
+      "comment": "status is absent on requests written before #135 and then means open. The pipeline-orchestrator claims a request (claimed + claimed_at) before dispatching architecture; the architecture orchestrator archives it as serviced; an unclosed claim becomes abandoned and escalates.",
+      "if": { "required": ["status"], "properties": { "status": { "const": "claimed" } } },
+      "then": { "required": ["claimed_at"], "properties": { "claimed_at": { "type": "string" } } }
     },
     "historyFailureClass": {
       "enum": ["none", "functional", "timing", "power_area", "drc_lvs",

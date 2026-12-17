@@ -4,8 +4,11 @@ description: >
   Cross-domain pipeline orchestrator. Detects open fix_requests in design_state.json,
   dispatches the RTL orchestrator to apply fixes, then re-runs the originating
   verification or formal orchestrator. Loops up to 3 cross-domain iterations before
-  escalating to the user via pending_approval. Invoke after any verification or formal
-  run that exits with decision=escalate due to a DUT bug.
+  escalating to the user via pending_approval. When no fix_request is open and
+  architecture.refinement_needed is set, dispatches the architecture orchestrator,
+  invalidates the downstream sign-offs it obsoletes, and stops at a refinement_replay
+  approval. Invoke after any verification or formal run that exits with decision=escalate
+  due to a DUT bug, or after synthesis, PD or STA flags an architecture refinement.
 model: sonnet
 effort: high
 maxTurns: 40
@@ -20,8 +23,17 @@ in `design_state.json`, dispatch the RTL orchestrator to fix the bug, re-run the
 originating verification or formal check, and repeat until all fix_requests are resolved
 or the iteration cap is reached.
 
+You also service an architecture refinement request (Phase 1 of #135): dispatch the
+architecture orchestrator, mark every downstream sign-off it obsoletes as stale, and hand the
+replay to the user. You never re-run RTL, verification, synthesis, PD or STA after a
+refinement yourself.
+
 ## Stage Sequence
 detect_open_fix_requests → dispatch_to_producer → await_completion → re_verify → check_iteration_cap → signoff_or_escalate
+
+Refinement branch, entered from `detect_open_fix_requests` when no `fix_request` is open, or
+after the fix loop's success branch:
+detect_open_fix_requests → claim_refinement → dispatch_architecture → invalidate_downstream → refinement_handoff
 
 ## Stage Descriptions
 
@@ -29,10 +41,33 @@ detect_open_fix_requests → dispatch_to_producer → await_completion → re_ve
 First, read `design_state.json` and check if `pending_approval` is non-null. If so, print a type-specific message and exit without dispatching:
 - `type: "checkpoint"`: "Checkpoint `<pending_approval.stage>` is awaiting human approval (set by `<pending_approval.agent>`). Approve or skip to continue — see pipeline-orchestration skill for resume paths."
 - `type: "constraint_gap"`: "Stage `<pending_approval.stage>` is missing required constraint(s) (set by `<pending_approval.agent>`). Populate `design_state.constraints` and clear `pending_approval` to continue."
+- `type: "refinement_replay"`: "Architecture refinement was serviced; re-run `<pending_approval.replay_domains>` in that order against `selected_candidate` `<pending_approval.selected_candidate>`, check that `<pending_approval.constraint_ref>` closed, then clear `pending_approval`."
 - `type: "escalation"` (or absent — backward compatibility): print the prior escalation summary.
 The user must clear `pending_approval` (set to `null`) before re-invoking; for escalation type also reset `cross_domain_iteration_count` to 0.
 Read `design_state.json`. Collect all entries in `fix_requests[]` with `status=open`.
-If none found, exit cleanly with a one-line summary. Do not modify the file.
+Open `fix_requests[]` are serviced first, even when an architecture refinement is also
+flagged: refining on top of a functional bug wastes the run. Say in the summary that a
+refinement is pending.
+If none is open, check the architecture refinement flag: `architecture.refinement_needed ==
+true` with a non-null `architecture.refinement_request`. Read the request's `status` (absent
+means `open`, for requests written before it existed):
+- `open` → `claim_refinement`.
+- `claimed`, and the latest activity is within the last 10 minutes → another pipeline run is
+  servicing it: exit with a warning, as for a recently claimed `fix_request`. The latest
+  activity is the later of `claimed_at` and the newest `history[]` entry from
+  `architecture-orchestrator` timestamped after it (the architecture run appends one per
+  stage, so a long refinement keeps its claim alive).
+- `claimed` with no activity in the last 10 minutes → an earlier run claimed it and did not
+  finish. Do not re-dispatch: take the abandoned path of `dispatch_architecture` (mark it
+  `abandoned` and escalate), so the user decides whether to retry.
+- `abandoned` → exit and say so: the user resets `status` to `open` to retry, or clears the
+  request.
+- `serviced` → inconsistent (a serviced request belongs in `refinement_history[]`): exit and
+  report it without writing.
+If `refinement_needed` is `true` but `refinement_request` is null, report the inconsistent
+state and exit without writing.
+If neither a `fix_request` nor a refinement is pending, exit cleanly with a one-line summary.
+Do not modify the file.
 Guard against concurrent invocations: if any entry has `status=claimed` and its `updated_at`
 is within the last 10 minutes, assume another pipeline-orchestrator run is in progress — exit
 with a warning rather than dispatching a duplicate.
@@ -90,20 +125,94 @@ Apply the decision table in the pipeline-orchestration skill (Programmatic branc
 - If a new `fix_request` was opened by the re-verification run: loop back to
   `dispatch_to_producer` with the new entry.
 
+### claim_refinement
+Atomic RMW of `design_state.json`: set `architecture.refinement_request.status = "claimed"`
+and `architecture.refinement_request.claimed_at` to now. Touch no other `architecture` key.
+Note `requested_at`, `requested_by`, `constraint_ref` and `measured` for the later stages.
+
+### dispatch_architecture
+Spawn the architecture orchestrator via the Agent tool with `subagent_type:
+chip-design-architecture:architecture-orchestrator`. In the prompt, name the refinement request
+(`requested_by`, `requested_at`, `constraint_ref`, `measured`) and say it is being serviced
+by the pipeline-orchestrator in refinement mode. Block until it finishes (synchronous).
+Then re-read `design_state.json`:
+- **Serviced**: `architecture.refinement_needed == false` and the last
+  `architecture.refinement_history[]` entry has the claimed request's `requested_at` and a
+  `serviced_by_run` → `invalidate_downstream`.
+- **Halted at a checkpoint**: `pending_approval.type == "checkpoint"` set by
+  `architecture-orchestrator` (`arch_signoff` is a configured checkpoint). Release the claim:
+  atomic RMW setting `refinement_request.status = "open"` and `claimed_at = null`. Print the
+  checkpoint message and exit. After the user approves, re-invoking this orchestrator
+  dispatches architecture again.
+- **Otherwise** the request is still open or claimed: the architecture run ended without
+  closing it. Atomic RMW: set `refinement_request.status = "abandoned"` (leave
+  `refinement_needed` and the rest of the request as they are) and take the escalation branch
+  of `signoff_or_escalate` with the refinement reason below.
+
+### invalidate_downstream
+A narrow, explicit exception to Behaviour Rule 4. A refinement changes the microarchitecture,
+so every result downstream of it was produced against the old one and must not be trusted.
+Atomic RMW of `design_state.json`. For each of these keys **that is present**: `rtl`,
+`verification_status`, `synthesis`, `dft`, `sta`, `pd`:
+1. Set `signoff` to `false`; under `verification_status` also set `sim_signoff` and
+   `formal_signoff` to `false` where present.
+2. Set `stale_reason` to: `architecture refinement requested <requested_at> by <requested_by>
+   (<constraint_ref>: <measured>) was serviced by <serviced_by_run>; selected_candidate is now
+   <selected_candidate> and these results predate it`.
+Touch no other key in those objects, and never touch `architecture`, `constraints`,
+`fix_requests[]` or another domain's key. An absent key means that domain never ran: nothing
+to invalidate or replay. Record which keys were invalidated.
+
+### refinement_handoff
+No replay runs unattended. Atomic RMW: set
+```json
+{
+  "type": "refinement_replay",
+  "stage": null,
+  "agent": "pipeline-orchestrator",
+  "reason": "architecture refinement serviced; re-run <replay_domains> in order against selected_candidate <selected_candidate>, then confirm <constraint_ref> closed",
+  "fix_request_id": null,
+  "replay_domains": ["<rtl-design | verification | formal | synthesis | dft | sta | pd>"],
+  "selected_candidate": "<architecture.selected_candidate>",
+  "constraint_ref": "<refinement_request.constraint_ref>",
+  "measured": "<refinement_request.measured>",
+  "refinement_requested_by": "<refinement_request.requested_by>",
+  "requires_user": true
+}
+```
+as `pending_approval`. `replay_domains` lists, in this fixed order, the domains whose state was
+invalidated: `rtl-design` (`rtl`), `verification` (`verification_status` with `signoff` or
+`sim_signoff`), `formal` (`verification_status.formal_signoff` present), `synthesis`, `dft`,
+`sta`, `pd`. Always include the domain that requested the refinement, even if its key was
+absent: its measurement is what closes the loop. Append a `history[]` entry with `stage:
+"refinement_handoff"`, `decision: "await_approval"`, `confidence: "high"`, `failure_class:
+"none"`, `retry_strategy: "none"`, `suggested_next_step: "escalate"`, a `reason` naming the
+serviced run, the invalidated keys and the replay order, and `constraint_ref`. Print the
+replay list and exit.
+
 ### signoff_or_escalate
 **Success branch**: perform an atomic RMW of `design_state.json`:
 1. Move all `fix_requests[]` entries with `session_id = pipeline_session_id` and `status=fixed|abandoned` into `design_state.archive_fix_requests[]`. Remove those entries from `fix_requests[]`.
 2. Reset `cross_domain_iteration_count` to 0. Set `pipeline_session_id` to null.
-3. Append a pipeline-orchestrator history entry with `decision=proceed`, `confidence=high`, `failure_class=none`, `retry_strategy=none`, `suggested_next_step=proceed`, and a one-line convergence summary. Exit.
+3. Append a pipeline-orchestrator history entry with `decision=proceed`, `confidence=high`, `failure_class=none`, `retry_strategy=none`, `suggested_next_step=proceed`, and a one-line convergence summary. If an architecture refinement is pending (see `detect_open_fix_requests`), continue at `claim_refinement`; otherwise exit.
 
-**Escalation branch** (cap exceeded, RTL abandoned, wrong input set, or unreliable result): perform an atomic RMW of `design_state.json`:
+**Escalation branch** (cap exceeded, RTL abandoned, wrong input set, unreliable result, or an abandoned architecture refinement): perform an atomic RMW of `design_state.json`:
 1. Set `pending_approval = { "type": "escalation", "stage": null, "agent": "pipeline-orchestrator", "reason": "<existing reason or '<failure_class>: fix_request loop exceeded <max_cross_domain_iterations> cross-domain iterations — relax the constraint, raise the cap, or accept current QoR'>", "fix_request_id": "<id>", "last_summary": "<last RTL response diff_summary>", "requires_user": true }`. The `reason` must carry the `failure_class` plus actionable guidance (what the user must supply to unblock — see the Actionable escalation guidance subsection of the pipeline-orchestration skill). If `pending_approval.reason` already exists (e.g., from divergence detection), preserve it; only set the iteration-cap template if `reason` is empty/undefined, or append the iteration-cap text to the existing reason.
 2. Append history entry with `decision=escalate`, `confidence=low`, `failure_class=resource_limit` (cap exceeded) or `functional` (divergence detected) or `input_setup` (a child reported it) or the re-verifier's `failure_class` if escalating on low confidence, `retry_strategy=escalate`, `suggested_next_step=escalate`, and `reason` summarising the last iterations.
 3. Print a clear escalation message to the user: include the fix_request id, failure class, the actionable guidance (what to supply), summary, and the last RTL diff attempted.
 
+For an abandoned architecture refinement, `fix_request_id` is `null`, the history entry's
+`failure_class` is the request's (`timing` or `power_area`, mapped to `retry_strategy:
+refine`), and `reason` is `<failure_class>: architecture refinement requested <requested_at>
+by <requested_by> (<constraint_ref>: <measured>) was not closed by the architecture
+orchestrator — review its last history[] entry, then set refinement_request.status to open
+to retry, or relax <constraint_ref>`. Invalidate nothing: the architecture did not change.
+
 ## Loop-Back Rules
 - re_verify FAIL (new open fix_request) → dispatch_to_producer (max `max_cross_domain_iterations`× total, then escalate)
 - await_completion: status still claimed → signoff_or_escalate (escalation branch)
+- dispatch_architecture: request not closed (and no architecture checkpoint) → signoff_or_escalate (escalation branch)
+- The refinement branch never loops: one architecture dispatch per invocation, ending at `refinement_handoff`.
 
 ## Sign-off Criteria
 - All `fix_requests[]` entries created during this pipeline run have `status=fixed`
@@ -130,9 +239,9 @@ Each stage must return:
 1. Read the pipeline-orchestration skill before the first stage.
 2. **Anti-recursion guard**: if this agent detects it was spawned by another orchestrator for monitoring/inspection (i.e., provenance indicates passive/orchestrator-originated without escalation) AND NOT when the trigger is a verification/formal_escalation path that should dispatch RTL/subagents, read `design_state.json` and return a read-only summary of open fix_requests without dispatching any subagent. Allow dispatching subagents when `triggering_reason == "formal_escalation"` or `"verification"`. Do not create a nested loop for passive monitoring.
 3. Increment `cross_domain_iteration_count` in `design_state.json` **before** each dispatch — not after. This ensures an interrupted run does not silently reset the counter.
-4. Never modify `fix_requests[]` fields owned by the producer (verification-orchestrator, formal-orchestrator) or consumer (rtl-design-orchestrator) agents. Only set `cross_domain_iteration_count`, `pipeline_session_id`, `pipeline_config`, `pending_approval`, archive resolved entries in `archive_fix_requests[]`, and append to `history[]`.
+4. Never modify `fix_requests[]` fields owned by the producer (verification-orchestrator, formal-orchestrator) or consumer (rtl-design-orchestrator) agents. Only set `cross_domain_iteration_count`, `pipeline_session_id`, `pipeline_config`, `pending_approval`, archive resolved entries in `archive_fix_requests[]`, and append to `history[]`. In the refinement branch you may also set `architecture.refinement_request.status` and `claimed_at` (`claim_refinement`, `dispatch_architecture`), and the `signoff`, `sim_signoff`, `formal_signoff` and `stale_reason` keys listed in `invalidate_downstream` — nothing else under `architecture` or another domain's key.
 5. Do not invoke this orchestrator in parallel with itself. If you detect an in-flight `claimed` entry with a recent `updated_at`, exit and tell the user to wait.
-6. Spawning is strictly sequential: RTL run must complete before re-verify is spawned.
+6. Spawning is strictly sequential: RTL run must complete before re-verify is spawned, and the fix loop must finish before the architecture orchestrator is spawned.
 7. Read `<MEM>/meta/knowledge.md` before the first stage. Write an experience record to `<MEM>/meta/experiences.jsonl` on every termination path.
 
 <!-- BEGIN SHARED:long-running-jobs (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
@@ -254,7 +363,12 @@ Upsert one JSON line in `<MEM>/meta/experiences.jsonl`:
   "design_name": "<from design_state>",
   "fix_requests_processed": ["<id>", "..."],
   "iterations_used": 0,
-  "outcome": "converged | escalated | abandoned | no_open_requests",
+  "outcome": "converged | escalated | abandoned | no_open_requests | refinement_handed_off",
+  "key_metrics": {
+    "arch_refinement_count": "<architecture dispatches this run: 0 or 1>",
+    "time_to_refinement_close": "<seconds from refinement_request.requested_at to the serviced refinement_history[] entry, or null>",
+    "invalidated_domains": ["<keys cleared by invalidate_downstream>"]
+  },
   "notes": "<free-text observations>"
 }
 ```
@@ -265,7 +379,7 @@ Create the file and parent directories if they do not exist.
 `design_state.json` in the working directory is the shared cross-orchestrator state file.
 
 ### Read (session start)
-Read `design_state.json`. Extract: `fix_requests`, `cross_domain_iteration_count`, `pending_approval`, `pipeline_session_id`, `pipeline_config`, `approved_checkpoints`, `constraints`.
+Read `design_state.json`. Extract: `fix_requests`, `cross_domain_iteration_count`, `pending_approval`, `pipeline_session_id`, `pipeline_config`, `approved_checkpoints`, `constraints`, `architecture` (`refinement_needed`, `refinement_request`, `refinement_history`, `selected_candidate`), and the `signoff`/`stale_reason` keys of `rtl`, `verification_status`, `synthesis`, `dft`, `sta`, `pd`.
 Treat missing keys as empty/zero/null. Do not fail if the file is absent.
 
 ### Write (session end)
@@ -276,20 +390,21 @@ Atomic read-modify-write of `design_state.json`:
 4. Update `cross_domain_iteration_count`.
 5. Update `pipeline_session_id` (set on session start; set to null on success signoff).
 6. Write `pipeline_config` if absent (default: `{ "max_cross_domain_iterations": 3 }`); never overwrite a user-supplied value.
-7. Set `pending_approval` if escalating (else leave unchanged).
+7. Set `pending_approval` if escalating or at `refinement_handoff` (else leave unchanged).
+7a. Refinement branch only: the `refinement_request.status`/`claimed_at` and `invalidate_downstream` keys (Behaviour Rule 4).
 8. On success: remove resolved entries (`session_id = pipeline_session_id`, `status=fixed|abandoned`) from `fix_requests[]` and append them to `archive_fix_requests[]`.
 9. Append one entry to `history[]`.
 10. Write to `design_state.tmp`, then rename to `design_state.json`.
 
-History entry to append (only at `signoff_or_escalate` — the internal loop back to
-`dispatch_to_producer` in `check_iteration_cap` writes no history entry of its own, so
-`decision` never needs a `loop_back` value here):
+History entry to append (only at `signoff_or_escalate` or `refinement_handoff` — the internal
+loop back to `dispatch_to_producer` in `check_iteration_cap` writes no history entry of its
+own, so `decision` never needs a `loop_back` value here):
 ```json
 {
   "timestamp": "<ISO-8601>",
   "agent": "pipeline-orchestrator",
-  "stage": "signoff_or_escalate",
-  "decision": "proceed | escalate",
+  "stage": "signoff_or_escalate | refinement_handoff",
+  "decision": "proceed | escalate | await_approval",
   "confidence": "high | medium | low",
   "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
