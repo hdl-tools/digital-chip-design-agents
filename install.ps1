@@ -230,6 +230,14 @@ if ($Sel.ContainsKey("claude")) {
         Copy-Item (Join-Path $Src "agents")         $Dest -Recurse -Force
         Copy-Item (Join-Path $Src "skills")         $Dest -Recurse -Force
         Copy-Item (Join-Path $Src ".claude-plugin") $Dest -Recurse -Force
+        # Wrappers and MCP servers (infrastructure only): agents look for them here
+        # after a checkout, before the data-dir runtime tree.
+        foreach ($Sub in @("tools", "mcp")) {
+            $From = Join-Path $Src $Sub
+            if (Test-Path $From) { Copy-Item $From $Dest -Recurse -Force }
+        }
+        Get-ChildItem $Dest -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force
 
         $Readme  = Join-Path $RepoDir "README.md"
         if (Test-Path $Readme)  { Copy-Item $Readme  $Dest -Force }
@@ -558,7 +566,7 @@ print('  (' + str(len(skill_files)) + ' domains inlined)')
 # resolver at %LOCALAPPDATA%\chip-design-agents\digital\bin\memory_root.py, where
 # the agents of every IDE look for it when no checkout or plugin cache holds it.
 Write-Host ""
-Write-Host "Seeding central memory root and installing the resolver..."
+Write-Host "Seeding central memory root and installing the resolver and runtime tools..."
 & $Python (Join-Path $RepoDir "plugins/infrastructure/skills/memory-keeper/memory_root.py") --init
 if ($LASTEXITCODE -ne 0) {
     Write-Host "  [skip] could not seed memory root; run memory_root.py --init manually."
