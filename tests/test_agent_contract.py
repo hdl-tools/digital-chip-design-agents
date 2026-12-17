@@ -136,7 +136,8 @@ PIPELINE_SKILL = (
 
 FAILURE_CLASSES = frozenset({
     "none", "functional", "timing", "power_area", "coverage_gap",
-    "connectivity", "drc_lvs", "tool_error", "input_setup", "spec_gap", "resource_limit",
+    "connectivity", "drc_lvs", "tool_error", "input_setup", "tool_missing", "spec_gap",
+    "resource_limit",
 })
 MAPPING_ROW = re.compile(r"^\|\s*`(\w+)`\s*\|\s*`(\w+)`\s*\|", re.M)
 MAPPING_HEADING = "Failure Classification & Retry Strategy"
@@ -885,7 +886,7 @@ def test_no_loop_back_row_overrides_input_setup():
     overridden by a mapped `escalate`. Left unqualified, that sentence sends
     `input_setup` straight back down the row it was created to bypass."""
     flat = _flat(_read(SHARED_SECTIONS))
-    assert "no Loop-Back Rules row overrides it" in flat
+    assert "`input_setup` and `tool_missing` are the classes that do the same: no Loop-Back Rules row overrides them" in flat
     assert "the tool ran correctly on the wrong inputs" in flat
 
 
@@ -2406,3 +2407,77 @@ def test_replay_idle_window_is_configurable():
     idle = schema["properties"]["pipeline_config"]["properties"]["replay_idle_minutes"]
     assert idle["type"] == "integer" and idle["minimum"] == 1
     assert "`pipeline_config.replay_idle_minutes` (default 10)" in _flat(_read(PIPELINE_SKILL))
+
+
+# ── issue #152: a dedicated failure class for a missing or unusable tool ────
+
+INFRA_ORCH = REPO_ROOT / "plugins" / "infrastructure" / "agents" / "infrastructure-orchestrator.md"
+VERIF_ORCH = REPO_ROOT / "plugins" / "verification" / "agents" / "verification-orchestrator.md"
+
+
+def test_tool_missing_always_escalates():
+    """A tool that is not there cannot be retried into existence: every copy of the
+    map sends it to escalate, and the schema rejects any other pairing."""
+    assert _retry_mapping(PIPELINE_SKILL)["tool_missing"] == "escalate"
+    assert _retry_mapping(SHARED_SECTIONS)["tool_missing"] == "escalate"
+    schema = json.loads(_read(SCHEMA))
+    assert "tool_missing" in schema["$defs"]["historyFailureClass"]["enum"]
+    rows = {
+        rule["if"]["properties"]["failure_class"]["const"]:
+            rule["then"]["properties"]["retry_strategy"]["const"]
+        for rule in schema["$defs"]["historyEntry"]["allOf"]
+    }
+    assert rows["tool_missing"] == "escalate"
+    decision_table = _read(PIPELINE_SKILL).split(
+        "### Programmatic branching on standardized history[] fields", 1)[1]
+    row = next((line for line in decision_table.splitlines() if "`tool_missing`" in line), "")
+    assert "never re-dispatch" in row and "never open a `fix_request`" in row, row
+
+
+def test_tool_missing_is_defined_against_its_neighbours():
+    flat = _flat(_read(SHARED_SECTIONS))
+    assert "`tool_missing` means the tool did not run at all" in flat
+    for neighbour in ("It is not `tool_error`", "not `input_setup`", "and not `resource_limit`"):
+        assert neighbour in flat, neighbour
+    for part in ("naming the tool", "where it was looked for", "the version or license required",
+                 "report every gate the tool would have run as NOT RUN"):
+        assert part in flat, part
+    skill = _flat(_read(PIPELINE_SKILL))
+    assert "a 12-value enum" in skill
+    assert "- `tool_missing` → \"tool_missing: " in skill
+
+
+def test_pipeline_escalates_tool_missing_and_preflight_uses_it():
+    cap = _flat(_pipeline_stage("check_iteration_cap"))
+    assert "carries `failure_class=tool_missing`: escalate immediately" in cap
+    pre = _flat(_pipeline_stage("preflight_tools"))
+    assert '`failure_class: "tool_missing"`' in pre
+    assert "input_setup" not in pre
+
+
+def test_missing_tool_rows_use_tool_missing():
+    infra = _read(INFRA_ORCH)
+    rows = [line for line in infra.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0].splitlines()
+            if "MISSING" in line or "python3 missing" in line or "module not loaded" in line
+            or "cocotb floor" in line or "module unloaded" in line]
+    assert rows
+    for line in rows:
+        if "module_listing" in line:  # the listing failed: availability is unknown, not missing
+            continue
+        assert "tool_missing" in line and "resource_limit" not in line, line
+    verif = next(line for line in _read(VERIF_ORCH).splitlines() if "license checkout smoke" in line)
+    assert "`tool_missing`" in verif
+
+
+def test_tool_missing_negative_example_is_rejected():
+    state = json.loads(_read(EXAMPLES / "invalid" / "design_state.tool_missing_retry.json"))
+    errors = list(_validator().iter_errors(state))
+    assert errors and any("'escalate' was expected" in e.message for e in errors)
+
+
+def test_tool_missing_example_validates_and_holds_chain_invariants():
+    state = json.loads(_read(EXAMPLES / "design_state.tool_missing.json"))
+    assert not list(_validator().iter_errors(state))
+    assert _chain_problems(state) == []
+    assert state["history"][-1]["failure_class"] == "tool_missing"
+    assert state["refinement_replay"]["completed_domains"] == []

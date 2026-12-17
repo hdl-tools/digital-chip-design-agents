@@ -1,0 +1,19 @@
+{
+  "_comment": "NEGATIVE fixture - intentionally invalid. The schema MUST reject it. Seeded fault: history[0] pairs failure_class 'tool_missing' with retry_strategy 'regenerate'. A tool that is not installed cannot be retried into existence, so tool_missing maps to 'escalate' only (issue #152).",
+  "format_version": "1.5",
+  "design_name": "invalid_example",
+  "fix_requests": [],
+  "history": [
+    {
+      "timestamp": "2026-12-17T08:00:00Z",
+      "agent": "sta-orchestrator",
+      "stage": "multi_corner_analysis",
+      "decision": "loop_back",
+      "confidence": "high",
+      "failure_class": "tool_missing",
+      "retry_strategy": "regenerate",
+      "suggested_next_step": "retry_stage",
+      "reason": "seeded fault: retry_strategy should be 'escalate' for tool_missing"
+    }
+  ]
+}

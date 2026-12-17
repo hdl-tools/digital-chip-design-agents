@@ -2,6 +2,42 @@
 
 ## [Unreleased]
 
+### issue #152: a dedicated `tool_missing` failure class for a tool that is not there
+
+A tool that was not installed, not loaded, too old or unlicensed had no class of its own, so
+orchestrators borrowed `tool_error` (whose `regenerate` retries a stage that cannot start),
+`input_setup` (which means the tool ran on the wrong files) or `resource_limit` (which means a
+cap was hit). A `history[]` reader could not tell "repoint your filelist" from "install STA".
+
+#### Added
+
+- **`tool_missing` → `escalate`** in the shared Failure Classification table (synced to every
+  orchestrator), the pipeline-orchestration skill's authoritative map and decision table, every
+  agent's `failure_class` enum, and `docs/design_state.schema.json` (enum plus the
+  `failure_class → retry_strategy` rule, so any other pairing is rejected).
+- **Definition** against its neighbours (`tool_error`: ran and failed; `input_setup`: ran on the
+  wrong inputs; `resource_limit`: a cap or budget was spent), with the required `reason`
+  content: the tool, where it was looked for, the version or license required, and the fix. As
+  with `input_setup`, no Loop-Back Rules row overrides it and every gate the tool would have run
+  is NOT RUN.
+- **Examples**: `design_state.tool_missing.json` (a replay chain halted by the preflight before
+  any domain re-ran) and the negative `invalid/design_state.tool_missing_retry.json`.
+
+#### Changed
+
+- The pipeline-orchestrator escalates a child's `tool_missing` immediately in
+  `check_iteration_cap`, like `input_setup`, and `preflight_tools` (#150) reports a domain with no
+  usable tool as `tool_missing` instead of `input_setup`.
+- Infrastructure Loop-Back Rules: python3 missing or not loaded, a critical tool MISSING or
+  MISSING_LOAD_MODULE, and no Python meeting the cocotb floor now escalate as `tool_missing`
+  (was `resource_limit`). An unlisted module system (availability unknown) and a failing
+  simulator smoke test stay `resource_limit`.
+- Verification: a failed license checkout escalates as `tool_missing` (was `resource_limit`).
+- `docs/MASTER_INDEX.md`: `tool_error` no longer lists "license issue".
+
+`format_version` stays `"1.5"`: a reader that does not know the value falls through to "prefer
+`escalate`", which is its mapped action.
+
 ### issue #150 (#135 Phase 2): an approved architecture refinement replays itself, and the pipeline checks that it closed the constraint
 
 Phase 1 stopped at a `refinement_replay` approval and left the user to re-run every
