@@ -47,6 +47,7 @@ memory IP design, compiler toolchain, embedded firmware, and FPGA emulation.
 ## Domain-Specific Rules
 
 Per-domain rules, QoR metrics, and stage sequences are loaded from
-`.github/instructions/<domain>.instructions.md` based on the files you are working with.
+`.github/instructions/<domain>.instructions.md` (one file per skill; the infrastructure
+plugin's second skill is `memory-keeper.instructions.md`) based on the files you are working with.
 These files are generated from the plugin SKILL.md sources and contain the full
 domain knowledge for each chip design stage.

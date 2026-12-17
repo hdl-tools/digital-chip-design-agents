@@ -71,7 +71,9 @@ export const TARGETS = [
     bins: ["codex"],
     dirs: [join(HOME, ".codex")],
     destination: (global) =>
-      global ? join(HOME, ".codex", "instructions.md") : join(process.cwd(), "AGENTS.md"),
+      global
+        ? join(process.env.CODEX_HOME || join(HOME, ".codex"), "AGENTS.md")
+        : join(process.cwd(), "AGENTS.md"),
   },
   {
     id: "opencode",

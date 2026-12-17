@@ -101,6 +101,7 @@ Valid domain names match the subdirectories under `memory/`:
 | `hls` | `memory/hls/experiences.jsonl` |
 | `infrastructure` | `memory/infrastructure/experiences.jsonl` (opt-in; env-keyed) |
 | `memory-ip` | `memory/memory-ip/experiences.jsonl` |
+| `meta` | `memory/meta/experiences.jsonl` (pipeline-orchestrator) |
 | `pd` | `memory/pd/experiences.jsonl` |
 | `rtl-design` | `memory/rtl-design/experiences.jsonl` |
 | `soc` | `memory/soc/experiences.jsonl` |
@@ -119,6 +120,9 @@ Valid domain names match the subdirectories under `memory/`:
    stop — not enough signal to distil.
 3. If the file does not exist or is empty, skip with the same notice.
 4. Parse every record into an in-memory list. Ignore malformed lines (log a warning).
+   `distill.py` does this step: exit 0 prints the summary, exit 2 is the skip notice
+   (too few records), exit 3 is a usage error such as an unknown domain — report that as
+   an error, never as a skip — and exit 1 is any other failure.
 5. Group records along three axes for the analysis stage:
    - **Issues + fixes**: collect all `issues_encountered` and `fixes_applied` strings
    - **Tool flags**: scan `notes` and `fixes_applied` for explicit flag/command patterns
