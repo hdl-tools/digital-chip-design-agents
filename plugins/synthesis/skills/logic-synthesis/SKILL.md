@@ -174,8 +174,20 @@ When used inside OpenROAD Flow Scripts (ORFS) or LibreLane, the Yosys log appear
 2. `create_generated_clock`: all derived/divided clocks with correct source
 3. `set_clock_uncertainty`: setup = skew + jitter — use `design_state.constraints.timing.clk_uncertainty_ps` if set; otherwise 200–500 ps pre-CTS (default: see `constraints.timing.clk_uncertainty_ps`, schema default null → use 200–500 ps rule-of-thumb)
 4. `set_input_delay` / `set_output_delay`: all primary IOs constrained
-5. `set_false_path`: multi-clock crossings, test modes, async resets
-6. `set_multicycle_path`: both setup (-setup N) and hold (-hold 1) must be set
+5. `set_false_path`: only for paths with no functional timing requirement — static
+   configuration registers written while the logic they feed is idle, or a test-only path in
+   the functional mode (the test mode times it). Never for:
+   - **async reset/set release** — the deassertion is timed by recovery/removal checks;
+   - **clock-domain crossings** — put unrelated clocks in `set_clock_groups -asynchronous`,
+     and bound multi-bit crossings (gray-coded pointers, handshake/mux-recirculation data)
+     with `set_max_delay -datapath_only` (one destination clock period, or what the CDC
+     scheme requires) or a bus-skew constraint; a false path hides metastability risk
+6. `set_multicycle_path`: pair every `-setup N` with its hold companion `-hold N-1` on the same
+   from/to points, so the hold check returns to the edge before the setup capture edge. With
+   tool defaults (setup moves the capture edge, `-end`; hold moves the launch edge, `-start`)
+   this holds for one clock; between clocks of different period name `-start` or `-end` on
+   both commands and confirm the hold edge in a `report_timing -delay_type min` path.
+   `-hold 1` is right only for N = 2; for N ≥ 3 it over-constrains hold
 7. `set_dont_touch`: IPs, memory macros, hand-crafted cells
 8. `set_max_fanout`: from `design_state.constraints.timing.fanout_max` (default: 32)
 9. `set_max_transition`: per technology DRC rule
@@ -185,8 +197,10 @@ When used inside OpenROAD Flow Scripts (ORFS) or LibreLane, the Yosys log appear
 | Mistake | Consequence |
 |---------|------------|
 | Missing generated clock | Path unconstrained — may miss timing |
-| MCP without hold correction | Hold violations introduced |
+| MCP without hold correction | Hold checked a cycle late — violations hidden |
+| MCP with `-hold 1` for N ≥ 3 | Hold over-constrained — needless hold buffers |
 | False path too broad | Real timing issues masked |
+| False path on reset release or CDC data | Recovery/removal and crossing delay never checked |
 | No operating conditions set | Wrong library corner used |
 
 ### QoR Metrics to Evaluate

@@ -177,6 +177,8 @@ their default fallbacks.
   "timing": {
     "wns_ns_target": 0,
     "tns_ns_target": 0,
+    "hold_wns_ns_target": 0,
+    "hold_tns_ns_target": 0,
     "fanout_max": 32,
     "skew_ps_max": 100,
     "transition_ps_max": 200,

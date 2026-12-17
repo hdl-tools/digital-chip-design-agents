@@ -200,8 +200,12 @@ the same way, or the comparison measures the judges rather than the implementati
 1. All clocks defined with correct period and waveform
 2. All generated clocks: correct source and division/multiplication
 3. No unconstrained paths: verify with `report_timing -unconstrained`
-4. CDCs: correct false_path or max_delay applied
-5. Multicycle paths: both `–setup N` and `–hold 1` specified
+4. CDCs: unrelated clocks in `set_clock_groups -asynchronous`; multi-bit crossings (gray-coded,
+   handshake) bounded by `set_max_delay -datapath_only` or a bus-skew constraint; never a plain
+   `set_false_path` on crossing data. Async reset/set release is not false-pathed: it is timed
+   by recovery/removal
+5. Multicycle paths: every `-setup N` has its `-hold N-1` companion on the same from/to points
+   (`-start`/`-end` named on both when the clocks differ in period); `-hold 1` is right only for N = 2
 6. Input/output delays: match system-level timing budget
 7. Timing exceptions: not overly broad (masking real violations)
 8. Propagated vs ideal clocks: correct mode (ideal pre-CTS, propagated post-CTS)
@@ -209,8 +213,10 @@ the same way, or the comparison measures the judges rather than the implementati
 ### Common Constraint Errors
 | Error | Consequence |
 |-------|------------|
-| MCP without hold correction | Hold violations introduced |
+| MCP without hold correction | Hold checked a cycle late — violations hidden |
+| MCP with `-hold 1` for N ≥ 3 | Hold over-constrained — needless hold buffers |
 | False path too broad | Real timing issues masked |
+| False path on reset release or CDC data | Recovery/removal and crossing delay never checked |
 | Generated clock missing | Path unconstrained |
 | Wrong clock period | Over/under-constraining |
 
@@ -266,9 +272,21 @@ every entry with `"checks": ["hold"]` for hold; the defaults above are the fallb
 | Metric | Target |
 |--------|--------|
 | Setup WNS | ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) all corners |
-| Setup TNS | = `design_state.constraints.timing.tns_ns_target` (default: 0) all corners |
-| Hold WNS | ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) all corners |
-| Hold TNS | = `design_state.constraints.timing.tns_ns_target` (default: 0) all corners |
+| Setup TNS | ≥ `design_state.constraints.timing.tns_ns_target` (default: 0) all corners |
+| Hold WNS | ≥ `design_state.constraints.timing.hold_wns_ns_target` (default: 0) all corners |
+| Hold TNS | ≥ `design_state.constraints.timing.hold_tns_ns_target` (default: 0) all corners |
+| Max transition / capacitance / fanout | 0 violations against the library limits and `constraints.timing.transition_ps_max` / `fanout_max` (`report_constraint -all_violators`) |
+| Crosstalk | Setup/hold above computed with SI delta delay; 0 noise (glitch) violations |
+| Min pulse width / min period | 0 violations |
+| Clock-gating setup/hold | 0 violations |
+| Recovery / removal | Slack ≥ 0 at all corners (async reset/set release) |
+| Test-mode timing | Scan shift and capture scenarios meet setup and hold (designs with DFT) |
+
+TNS is reported as a sum of negative slacks (≤ 0), so it passes at or above its target.
+A check the engine cannot run (OpenSTA has no crosstalk or noise analysis) is recorded as
+`not checked`, with the reason, in the sign-off record and the report — never as clean.
+A violation is fixed, or waived in the exception/waiver record with a justification the
+user approved; it never passes by being left out of the report.
 
 ### Output Required
 - Timing report per corner (setup and hold)
@@ -297,10 +315,11 @@ every entry with `"checks": ["hold"]` for hold; the defaults above are the fallb
 ### Domain Rules
 1. Review every timing exception for correctness and scope:
    - `set_false_path`: verify the path is truly non-functional (not just inconvenient)
-   - `set_multicycle_path`: verify both `-setup N` and `-hold 1` are set correctly
+   - `set_multicycle_path`: verify `-setup N` has its `-hold N-1` companion (`-hold 1` only for N = 2)
    - `set_max_delay`: verify value matches system-level timing budget
 2. Overly broad exceptions: any exception matching > 1% of all paths requires architect approval
-3. Exceptions masking real violations: revoke immediately and re-run path analysis
+3. Exceptions masking real violations: revoke them, then re-run from `constraint_validation`
+   (the revised SDC is a new input: validate it, re-time every corner, then re-analyse paths)
 4. Every exception must have a documented justification (design intent, async crossing, test mode)
 5. Post-ECO exceptions: verify any new exceptions added after ECO are still valid
 
@@ -309,7 +328,9 @@ every entry with `"checks": ["hold"]` for hold; the defaults above are the fallb
 | Error | Consequence |
 |-------|------------|
 | `set_false_path` on functional CDC | Real metastability risk hidden |
-| MCP without hold correction | Hold violations introduced silently |
+| MCP without hold correction | Hold checked a cycle late — violations hidden |
+| MCP with `-hold 1` for N ≥ 3 | Hold over-constrained — needless hold buffers |
+| `set_false_path` on async reset release | Recovery/removal never checked |
 | Exception too broad (glob match) | Unintended paths unconstrained |
 | Expired exception (removed logic) | Stale SDC — may mask other issues |
 
@@ -330,7 +351,8 @@ every entry with `"checks": ["hold"]` for hold; the defaults above are the fallb
 ### ECO Decision Tree
 ```
 Setup violation:
-  Logic depth > target?       → Retime / add pipeline stage
+  Logic depth > target?       → Not an ECO: hand back upstream (RTL retime / pipeline stage,
+                                 or synthesis restructuring) — Stage Gating item 4
   Long wire (> 500μm)?        → Buffer insertion / reroute on upper metal
   Weak driver?                → Upsize driver cell
   High-Vt on critical path?   → Swap to SVT or LVT
@@ -343,6 +365,11 @@ Hold violation:
 ```
 
 ### ECO Rules
+0. **STA guides, PD implements.** STA does not own the netlist or the layout. The ECO change
+   list goes to physical design, which places and routes the changes, re-extracts parasitics
+   (every ECO invalidates the SPEF) and hands back the new netlist and SPEF. STA then re-runs
+   from `multi_corner_analysis` on those — never on the pre-ECO parasitics, which the
+   annotation gate would reject or which would report slack for a layout that no longer exists
 1. Minimum ECO footprint: fewest cell changes to fix the most violations
 2. Prefer resize over add new cell (less routing impact)
 3. ECO cells: place in pre-reserved ECO sites or free standard cell rows
@@ -366,9 +393,15 @@ Hold violation:
 
 ### Sign-off Checklist
 - [ ] Setup WNS ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) at all corners
-- [ ] Setup TNS = `design_state.constraints.timing.tns_ns_target` (default: 0) at all corners
-- [ ] Hold WNS ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) at all corners
-- [ ] Hold TNS = `design_state.constraints.timing.tns_ns_target` (default: 0) at all corners
+- [ ] Setup TNS ≥ `design_state.constraints.timing.tns_ns_target` (default: 0) at all corners
+- [ ] Hold WNS ≥ `design_state.constraints.timing.hold_wns_ns_target` (default: 0) at all corners
+- [ ] Hold TNS ≥ `design_state.constraints.timing.hold_tns_ns_target` (default: 0) at all corners
+- [ ] Max transition / capacitance / fanout: 0 violations
+- [ ] Crosstalk: timing with SI delta delay; 0 noise (glitch) violations — or recorded `not checked`
+- [ ] Min pulse width / min period: 0 violations
+- [ ] Clock-gating setup/hold: 0 violations
+- [ ] Recovery/removal: slack ≥ 0 at all corners
+- [ ] Test-mode (scan shift and capture) timing clean, for designs with DFT
 - [ ] All exceptions valid and documented
 - [ ] POCV/AOCV applied per foundry spec
 - [ ] LEC clean post all ECOs
@@ -391,6 +424,8 @@ See `plugins/meta/skills/pipeline-orchestration/SKILL.md` §Constraints Schema f
 **Optional (schema defaults apply when absent):**
 - `constraints.timing.wns_ns_target` (default: 0) — WNS sign-off threshold
 - `constraints.timing.tns_ns_target` (default: 0) — TNS sign-off threshold
+- `constraints.timing.hold_wns_ns_target` (default: 0) — hold WNS sign-off threshold
+- `constraints.timing.hold_tns_ns_target` (default: 0) — hold TNS sign-off threshold
 - `constraints.timing.skew_ps_max` (default: 100) — CTS skew limit
 - `constraints.timing.transition_ps_max` (default: 200) — max clock transition
 - `constraints.timing.insertion_delay_ps_max` (default: 500) — max insertion delay
