@@ -68,7 +68,7 @@ contract; these strict task checks do not enable or change the default flow.
 
 When this skill is loaded and a user presents a formal verification task, **do not
 execute stages directly**. Immediately spawn the
-`digital-chip-design-agents:formal-orchestrator` agent and pass the full user
+`chip-design-formal:formal-orchestrator` agent and pass the full user
 request and any available context to it. The orchestrator enforces the stage
 sequence, loop-back rules, and sign-off criteria defined below.
 
@@ -81,8 +81,24 @@ question rather than requesting a full flow execution.
 `<MEM>` below is the resolved memory root, never the literal `memory/` directory.
 For strict tasks use Runtime Path Handoff. In non-strict mode: an
 explicit `--memory-root`, else `$CHIP_DESIGN_MEMORY_ROOT`, else the central default, else
-the in-repo seed (`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`
-prints it; the orchestrator's `## Memory` section is authoritative).
+the in-repo seed. Resolve it first with the resolver, `memory_root.py` (where the
+orchestrator is loaded, its `## Memory` section is authoritative and says the same):
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory.
 
 Before executing or advising on **any** stage, read the following files if they exist:
 
@@ -217,7 +233,7 @@ assume property (@(posedge clk)
 |--------|---------|--------|
 | PROVEN | Holds for all reachable states | Log and continue |
 | CEX | Counterexample found | Analyse in `cex_analysis`; hand an RTL bug to the RTL flow, or fix the assumption |
-| VACUOUS | Antecedent never fires | Fix assumption or property |
+| VACUOUS | Antecedent never fires | Fix assumption or property at `environment_setup` — an environment/property defect (`functional`), not a tool error |
 | INCONCLUSIVE | Bound too small or state space too large | Increase bound / abstract |
 | UNREACHABLE | Cover never reachable | Verify or waive |
 
@@ -248,7 +264,8 @@ assume property (@(posedge clk)
    `design_state.fix_requests[]` (`failure_class=formal_cex`, CEX trace path, the property that
    failed) and stop; the RTL flow applies the fix under its own lint rules and FPV is re-run on
    the result. Counts as an RTL bug, not a formal bug
-3. Assumption bug: tighten assumption → re-run vacuity check
+3. Assumption bug: correct the assumption at `environment_setup` (orchestrator loop-back,
+   `functional`) → re-run vacuity check → re-run `fpv_run`
 4. False CEX from under-constraining: document clearly before adding assumption
 5. Never waive a CEX without root cause
 6. A CEX must not be cleared by narrowing the environment. Before adding or tightening an
@@ -270,7 +287,20 @@ assume property (@(posedge clk)
 2. Read revised: post-synthesis netlist or post-ECO netlist
 3. Map points: match sequential/combinational key points
 4. Verify all points: compare cone-of-influence
-5. Report: EQUIVALENT / UNMATCHED / ABORTED
+5. Report: EQUIVALENT / NON-EQUIVALENT / ABORTED / UNMATCHED, each counted separately
+
+### Reading the verdict: three counts, three causes
+An equivalence run passes only when **all three** of these are zero; report each separately:
+
+| Count | What it means | Where it goes |
+|---|---|---|
+| **Non-equivalent** (`FAILED` points in Formality, `Non-equivalent` in Conformal, a SAT counterexample in Yosys) | The revised design computes something the golden does not — a real mismatch | The producer of the revised netlist (synthesis, or PD for a post-route compare), or the RTL when the golden is stale |
+| **Aborted / inconclusive** (`INCONCLUSIVE`, `Abort`) | The tool gave up on those points; nothing is known about them | Re-run with more effort, partitioning or a hierarchical compare; never counted as equivalent |
+| **Unmatched** compare points | The tool could not pair the points: a mapping or setup problem, not evidence about the logic | The LEC setup — synthesis guidance (SVF, `write_do_lec` / guide files), name-mapping rules, the black-box list. Re-synthesising does not fix it |
+
+Unmatched points are root-caused before the compare is trusted: points that are unmatched
+only because a setup input is missing leave their cones unchecked. An unmatched point that
+remains after root cause is waived only by name, with the reason and the approver recorded.
 
 Tool summary (measured detail in *Tool Notes: Formality and Conformal LEC* below):
 - **Formality** (`fm_shell -f lec.tcl`, through `wrap-fm.sh`): `read_db` the libraries,
@@ -338,7 +368,9 @@ below was accepted only after its negative controls failed.
   it finds none, and be checked by byte-comparing its output against a previous mutant
 
 ### Domain Rules
-1. Use same SDC for both golden and revised
+1. Combinational equivalence does not read an SDC. Constants and modes come from the compare
+   setup (`set_constant`, test-mode pin constraints, the black-box list), set identically on
+   both sides; clocks and timing exceptions play no part
 2. Scan mode: flatten scan chains or use scan-unaware mode
 3. Black boxes: handle consistently in both netlists
 4. Unmatched points: must be root-caused — not waived without RTL team approval
@@ -356,14 +388,16 @@ below was accepted only after its negative controls failed.
 | Failure | Fix |
 |---------|-----|
 | Optimizer removed logic | Verify with report_removal; add set_dont_touch if needed |
-| SDC mismatch | Ensure same clock groupings in both netlists |
+| Unmatched points after synthesis | Read the synthesis guidance (SVF, Genus `write_do_lec` / guide files) and matching name rules; do not re-synthesise |
+| Mode or constant mismatch | Apply the same `set_constant` / test-mode pin constraints to golden and revised |
 | Scan chain reordering | Use scan-unaware LEC mode |
 | Black box mismatch | Align black box list in both netlists |
 
 ### QoR Metrics to Evaluate
-- All compare points: EQUIVALENT
-- 0 UNMATCHED points
+- 0 NON-EQUIVALENT points
 - 0 ABORTED points
+- 0 UNMATCHED points (after root cause; any remaining waiver named with its reason)
+- Negative control recorded (rule 6)
 
 ### Output Required
 - LEC run report
@@ -378,7 +412,7 @@ below was accepted only after its negative controls failed.
 - [ ] All P0 properties: PROVEN
 - [ ] No unanalysed CEX
 - [ ] No vacuous proofs
-- [ ] LEC: 100% EQUIVALENT
+- [ ] LEC: 0 non-equivalent, 0 aborted, 0 unmatched (waivers named), negative control failed as expected
 - [ ] All INCONCLUSIVE: documented with justification and recorded as `UNVERIFIED`, not PROVEN
 - [ ] Every `rtl.unverified[]` entry: proven, covered, or dispositioned with a reason
 - [ ] Additional coverage closed vs simulation baseline

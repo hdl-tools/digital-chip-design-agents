@@ -14,6 +14,8 @@ Exit codes:
     0  — summary emitted; enough records
     1  — unexpected error
     2  — skipped; fewer than --min-records records
+    3  — usage error (unknown domain or bad argument); argparse's own code would be 2,
+         which a caller would misread as "skipped"
 """
 
 import argparse
@@ -27,8 +29,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
-# Check the calling script's source before importing any repository dependency.
-# Do not rely on a resolver imported from an unverified cache to do this check.
+# Strict preflight validates this source and scope before any repository import.
 if (("__main__" == __name__ and "--require-strict" in sys.argv[1:])
         or "CHIP_DESIGN_SOURCE_ROOT" in os.environ
         or os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0") != "0"):
@@ -42,11 +43,13 @@ if (("__main__" == __name__ and "--require-strict" in sys.argv[1:])
         raise SystemExit("Strict mode requires CHIP_DESIGN_MEMORY_ROOT")
     sys.dont_write_bytecode = True
 
-# Resolve using the original sibling script, not a sys.path or sys.modules alias.
+# Resolve the memory root via the shared single-source-of-truth resolver that
+# lives alongside this script, so writers and readers agree on the location.
 _resolver = Path(__file__).resolve().with_name("memory_root.py")
 _spec = importlib.util.spec_from_file_location("memory_root", _resolver)
 _memory = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_memory)
+mark_distilled = _memory.mark_distilled
 resolve_memory_root = _memory.resolve_memory_root
 strict_mode = _memory.strict_mode
 
@@ -60,6 +63,7 @@ VALID_DOMAINS = [
     "hls",
     "infrastructure",
     "memory-ip",
+    "meta",
     "pd",
     "rtl-design",
     "soc",
@@ -79,13 +83,14 @@ METRIC_FIELDS = {
     "hls": ["latency_cycles", "dsp_count"],
     "infrastructure": ["tools_detected", "tools_missing", "wrappers_deployed", "mcp_servers_configured"],
     "memory-ip": ["memory_instances", "total_memory_area_um2", "worst_access_time_ns", "view_qa_errors", "projected_repair_yield_pct"],
+    "meta": ["arch_refinement_count", "time_to_refinement_close", "time_to_replay_converge"],
     "pd": ["wns_ns", "hold_wns_ns", "tns_ns", "drc_violations", "lvs_errors", "gds_area_um2",
            "power_mw", "util_pct", "wirelength_um", "runtime_s", "peak_rss_gb"],
     "rtl-design": ["lint_errors", "cdc_violations"],
     "soc": ["ip_blocks_integrated", "memory_map_conflicts"],
     "sta": ["setup_wns_ns", "hold_wns_ns", "tns_ns", "failing_paths", "power_mw", "runtime_s",
             "peak_rss_gb"],
-    "synthesis": ["wns_ns", "tns_ns", "cells", "area_um2", "lec_unmatched", "power_mw", "runtime_s",
+    "synthesis": ["wns_ns", "tns_ns", "cells", "area_um2", "lec_unmatched", "lec_non_equivalent", "lec_aborted", "power_mw", "runtime_s",
                   "peak_rss_gb"],
     "verification": ["functional_coverage_pct", "regression_failures", "assertions_triggered"],
 }
@@ -94,8 +99,7 @@ METRIC_FIELDS = {
 def load_records(jsonl_path: Path) -> list[dict]:
     if strict_mode():
         root = resolve_memory_root(create=False, seed=False)
-        if not any(jsonl_path == root / domain / "experiences.jsonl"
-                   for domain in VALID_DOMAINS):
+        if not any(jsonl_path == root / domain / "experiences.jsonl" for domain in VALID_DOMAINS):
             raise ValueError("Record path differs from strict scope")
     records = []
     malformed = 0
@@ -128,9 +132,11 @@ def compute_metric_ranges(records: list[dict], domain: str) -> dict:
     for field in fields:
         values = []
         for rec in records:
-            km = rec.get("key_metrics", {}) or {}
+            km = rec.get("key_metrics")
+            if not isinstance(km, dict):
+                continue
             v = km.get(field)
-            if isinstance(v, (int, float)):
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
                 values.append(v)
         if not values:
             continue
@@ -144,6 +150,27 @@ def compute_metric_ranges(records: list[dict], domain: str) -> dict:
     return ranges
 
 
+def _texts(value) -> list[str]:
+    """Return a record field as a list of non-empty strings.
+
+    Records are written by agents, so a field documented as a list of strings can arrive
+    as one string, a list holding numbers, objects or nulls, or a stray scalar. Keep what
+    can be read as text and drop the rest rather than crash the distillation.
+    """
+    if value is None:
+        return []
+    items = value if isinstance(value, list) else [value]
+    out = []
+    for item in items:
+        if item is None:
+            continue
+        text = item if isinstance(item, str) else json.dumps(item, sort_keys=True)
+        text = text.strip()
+        if text:
+            out.append(text)
+    return out
+
+
 def extract_issue_fix_pairs(records: list[dict]) -> list[dict]:
     """
     Build a frequency table of (issue, fix) pairs across all records.
@@ -153,16 +180,16 @@ def extract_issue_fix_pairs(records: list[dict]) -> list[dict]:
     pair_counter: Counter = Counter()
 
     for rec in records:
-        issues = rec.get("issues_encountered") or []
-        fixes = rec.get("fixes_applied") or []
+        issues = _texts(rec.get("issues_encountered"))
+        fixes = _texts(rec.get("fixes_applied"))
         if issues and fixes and len(issues) == len(fixes):
             for iss, fix in zip(issues, fixes):
-                pair_counter[(iss.strip(), fix.strip())] += 1
+                pair_counter[(iss, fix)] += 1
         else:
             for iss in issues:
-                pair_counter[(iss.strip(), None)] += 1
+                pair_counter[(iss, None)] += 1
             for fix in fixes:
-                pair_counter[(None, fix.strip())] += 1
+                pair_counter[(None, fix)] += 1
 
     result = []
     for (issue, fix), count in pair_counter.most_common():
@@ -182,7 +209,7 @@ def extract_tool_flag_candidates(records: list[dict]) -> list[str]:
     seen = set()
     candidates = []
     for rec in records:
-        sources = list(rec.get("fixes_applied") or []) + [rec.get("notes") or ""]
+        sources = _texts(rec.get("fixes_applied")) + _texts(rec.get("notes"))
         for text in sources:
             for match in flag_pattern.finditer(text):
                 token = match.group(0).strip("`").strip()
@@ -192,9 +219,16 @@ def extract_tool_flag_candidates(records: list[dict]) -> list[str]:
     return candidates
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse exits 2 on a usage error; 2 already means "skipped" here."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(3, f"{self.prog}: error: {message}\n")
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Distil experiences.jsonl for a domain",
-                                     allow_abbrev=False)
+    parser = _Parser(description="Distil experiences.jsonl for a domain")
     parser.add_argument("domain", choices=VALID_DOMAINS, help="Domain name")
     parser.add_argument(
         "--min-records",
@@ -203,19 +237,33 @@ def main() -> None:
         metavar="N",
         help="Minimum record count required (default: 5)",
     )
+    parser.add_argument("--require-strict", action="store_true")
     parser.add_argument(
         "--memory-root",
         default=None,
         metavar="PATH",
         help="Path to the memory/ directory (default: auto-detect from script location)",
     )
-    parser.add_argument("--require-strict", action="store_true")
+    parser.add_argument(
+        "--mark-distilled",
+        action="store_true",
+        help="Record that knowledge.md now reflects every current record, which resets the "
+             "resolver's memory-keeper reminder for this domain; then exit",
+    )
     args = parser.parse_args()
 
+    # Resolve memory root: --memory-root > $CHIP_DESIGN_MEMORY_ROOT > central
+    # XDG default > in-repo seed (see memory_root.resolve_memory_root).
     try:
         memory_root = resolve_memory_root(args.memory_root, require_strict=args.require_strict)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
+
+    if args.mark_distilled:
+        # Counted the way the resolver counts, so the reminder resets exactly.
+        n = mark_distilled(memory_root, args.domain)
+        print(json.dumps({"domain": args.domain, "marked_records": n}), flush=True)
+        return
 
     jsonl_path = memory_root / args.domain / "experiences.jsonl"
 
@@ -249,9 +297,7 @@ def main() -> None:
         "issue_fix_pairs": extract_issue_fix_pairs(records),
         "tool_flag_candidates": extract_tool_flag_candidates(records),
         "metric_ranges": compute_metric_ranges(records, args.domain),
-        "free_notes": [
-            r["notes"] for r in records if r.get("notes") and isinstance(r["notes"], str)
-        ],
+        "free_notes": [note for r in records for note in _texts(r.get("notes"))],
     }
 
     print(json.dumps(summary, indent=2), flush=True)

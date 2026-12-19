@@ -67,7 +67,7 @@ contract; these strict task checks do not enable or change the default flow.
 ## Invocation
 
 - **If invoked by a user** presenting a design task: immediately spawn the
-  `digital-chip-design-agents:architecture-orchestrator` agent and pass the full
+  `chip-design-architecture:architecture-orchestrator` agent and pass the full
   user request and any available context. Do not execute stages directly.
 - **If invoked by the `architecture-orchestrator` mid-flow**: do not spawn a new
   agent. Treat this file as read-only — return the requested stage rules,
@@ -81,8 +81,24 @@ delegation and must never happen.
 `<MEM>` below is the resolved memory root, never the literal `memory/` directory.
 For strict tasks use Runtime Path Handoff. In non-strict mode: an
 explicit `--memory-root`, else `$CHIP_DESIGN_MEMORY_ROOT`, else the central default, else
-the in-repo seed (`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`
-prints it; the orchestrator's `## Memory` section is authoritative).
+the in-repo seed. Resolve it first with the resolver, `memory_root.py` (where the
+orchestrator is loaded, its `## Memory` section is authoritative and says the same):
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory.
 
 Before executing or advising on **any** stage, read the following files if they exist:
 

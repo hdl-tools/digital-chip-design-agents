@@ -46,7 +46,7 @@ Infrastructure keeps its state in files in the working directory. Each file has 
 | `module-status.json` | `module_discovery` | `tool_installation`, `environment_validation` | Which module system exists (`module_system`) and whether its listing can be trusted (`module_listing`) — two independent facts |
 | `load-modules.sh` | `module_discovery`, only when some tool qualifies | the user | `module load` lines with the selected versions |
 | `install-missing-tools/install-<tool>.sh` | `tool_installation` | the user | One script per `MISSING` tool, plus `install-python-venv.sh` when a project venv is planned. **Never executed by the flow** |
-| `plugins/infrastructure/mcp/mcp-*.json` | `mcp_configuration` | the user, who pastes them into `.claude/settings.json` | MCP configs with resolved absolute paths |
+| `plugins/infrastructure/mcp/mcp-*.json` | `mcp_configuration` | the user, who registers them in `.mcp.json` or with `claude mcp add` | MCP configs with resolved absolute paths |
 | `tool-manifest.json` | `environment_validation` | the user, a later re-run | A validation **receipt**: what the stage measured (Python env liveness, wrapper bits, MCP presence, dialect conflicts, simulator compile-and-run smoke, regression job bound and `sim_build` free space, verdict). It references `tool-status.json` rather than copying it |
 | `design_state.json` | the orchestrator, at session end | the pipeline | `environment.{tools_validated, pdk_installed, signoff}` and a `history[]` entry |
 
@@ -102,7 +102,7 @@ Each stage's rules are in the skill under `## Stage: <name>`.
   `wrap-redhawk.sh`, `wrap-magic.sh` and `wrap-netgen.sh` (markers from documented report
   formats, not yet measured on real logs).
 - **`mcp_configuration`.** Writes the MCP configs with resolved paths and prints them. It never
-  edits `.claude/settings.json`; registering the servers is the user's step.
+  edits `.mcp.json` or runs `claude mcp add`; registering the servers is the user's step.
 - **`environment_validation`.** Re-runs detection exactly as `tool_discovery` does, and checks that
   the Python environment is still live, that the wrappers are executable and that the MCP files
   are present. It reports same-role/different-dialect coexistence and writes `tool-manifest.json`.
@@ -163,10 +163,27 @@ On sign-off the orchestrator sets `environment.signoff=true` in `design_state.js
 configured `environment_validation` checkpoint holds it for human approval first.
 
 No domain orchestrator reads `environment.signoff` today. The skill's Execution Hierarchy
-instead tells each domain agent to check whether its MCP server is active in
-`.claude/settings.json` before falling back to the wrapper. That check matters:
-`mcp_configuration` writes and prints the configs, but they do nothing until the user pastes them
-into `.claude/settings.json`.
+instead tells each domain agent to check whether its MCP server is connected before falling
+back to the wrapper. That check matters: `mcp_configuration` writes and prints the configs, but
+they do nothing until the user registers them — in the project's `.mcp.json` or with
+`claude mcp add-json`. Claude Code does not read MCP servers from `.claude/settings.json`.
+
+### Outside a checkout
+
+Agents installed from the marketplace or by an installer have no `plugins/infrastructure/` in
+the user's project. They find the wrappers and MCP servers in this order: a checkout of this
+repository, the Claude Code plugin cache (`<claude>/plugins/cache/*/chip-design-infrastructure/<version>/tools`),
+then the runtime tree every installer writes with `memory_root.py --init`:
+
+```text
+<data>/chip-design-agents/digital/runtime/
+  plugins/infrastructure/tools/        wrappers, mcp-adapter.py, mcp-session-adapter.py, mcp-memory.py
+  plugins/infrastructure/mcp/          mcp-*.json, paths already pointing at this tree
+  plugins/infrastructure/skills/memory-keeper/{memory_root.py,distill.py}
+  tools/{experience_search.py,qor_trends.py}
+```
+
+`<data>` is `$XDG_DATA_HOME` (default `~/.local/share`), or `%LOCALAPPDATA%` on Windows.
 
 ---
 

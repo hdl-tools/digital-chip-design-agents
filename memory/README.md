@@ -31,9 +31,43 @@ python3 plugins/infrastructure/skills/memory-keeper/memory_root.py
 python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --init
 ```
 
+In an installed copy the resolver lives in the Claude Code plugin cache, at
+`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/cache/<marketplace>/chip-design-infrastructure/<version>/skills/memory-keeper/memory_root.py`.
+Every installer (`install.sh`, `install.ps1`, `npx digital-chip-design-agents`), whatever the
+IDE, also runs `--init`, which copies the resolver to
+`${XDG_DATA_HOME:-~/.local/share}/chip-design-agents/digital/bin/memory_root.py`
+(Windows: `%LOCALAPPDATA%\chip-design-agents\digital\bin\memory_root.py`). Agents try the
+repo-relative path, then the plugin cache, then that copy, and stop rather than guess a path
+when they find none (unless `$CHIP_DESIGN_MEMORY_ROOT` is set).
+
+When it prints the root, the resolver also lists on stderr each domain with 10 or more
+experience records since memory-keeper last distilled it. `distill.py <domain> --mark-distilled`,
+the last step of memory-keeper, records that point in `<MEM>/<domain>/.distill_state.json`.
+
 **Per-project scoping (opt-out of the central store):** `export CHIP_DESIGN_MEMORY_ROOT="$PWD/memory"`
 or pass `--memory-root ./memory` to the scripts. Throughout this document, `<MEM>` denotes the
 resolved root; orchestrators use the resolved absolute path, not the literal `memory/` directory.
+
+### Upgrading from a per-project `memory/` (releases before 1.9)
+
+Releases before 1.9 wrote memory to a literal `memory/` directory in the project. When neither
+`--memory-root` nor `$CHIP_DESIGN_MEMORY_ROOT` is given and the working directory (or the git top
+level) holds such a tree with runtime data (`<domain>/experiences.jsonl` or `run_state.md`), the
+resolver still returns the central root but prints a warning on stderr naming both paths.
+Orchestrators repeat that warning in their report. Pick one root and merge the other into it;
+`--merge-from` appends records whose `run_id` is missing, copies `run_state.md`/`knowledge.md`
+only where the destination has none, and never overwrites or deletes anything:
+
+```bash
+# Keep the project's memory (recommended when it holds curated knowledge.md files):
+export CHIP_DESIGN_MEMORY_ROOT="$PWD/memory"
+python3 plugins/infrastructure/skills/memory-keeper/memory_root.py     --merge-from "${XDG_DATA_HOME:-$HOME/.local/share}/chip-design-agents/digital/memory"
+# ...or move the project's records into the central root instead:
+python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --merge-from "$PWD/memory"
+```
+
+A `knowledge.md` that differs on both sides is reported as `kept`; fold the other copy in by hand
+or let memory-keeper re-distil it from the merged records.
 
 For isolated task runtimes, set `CHIP_DESIGN_MEMORY_STRICT=1` and set
 `CHIP_DESIGN_MEMORY_ROOT` to an existing, canonical absolute directory owned by
@@ -119,7 +153,7 @@ sign-off stage passes all criteria; escalated, abandoned, and partial runs stay 
 | rtl-design   | `lint_errors`, `cdc_violations`, `synth_check_pass`                  |
 | soc          | `ip_blocks_integrated`, `simulation_pass`, `memory_map_conflicts`    |
 | sta          | `setup_wns_ns`, `hold_wns_ns`, `tns_ns`, `failing_paths`, `power_mw`, `runtime_s`, `peak_rss_gb` |
-| synthesis    | `wns_ns`, `tns_ns`, `cells`, `area_um2`, `lec_unmatched`, `power_mw`, `runtime_s`, `peak_rss_gb` |
+| synthesis    | `wns_ns`, `tns_ns`, `cells`, `area_um2`, `lec_unmatched`, `lec_non_equivalent`, `lec_aborted`, `power_mw`, `runtime_s`, `peak_rss_gb` |
 | verification | `functional_coverage_pct`, `regression_failures`, `assertions_triggered` |
 
 ## Directory Layout
@@ -173,16 +207,16 @@ Key top-level fields:
 - `spec` — raw and structured product specification (written by architecture)
 - `interfaces` — AXI/protocol interface list (written by architecture)
 - `constraints` — shared timing, area, and power targets (written by architecture)
-- `architecture`, `rtl`, `synthesis`, `sta`, `pd`, ... — per-domain signoff state
-- `architecture.candidates[]` — every candidate the architecture orchestrator evaluated, selected and rejected, with its PPA estimate, risk, `status` and `rejection_reason`. `architecture.refinement_needed` + `architecture.refinement_request` — set by synthesis, PD or STA when a measured gap is an architecture fault; the architecture orchestrator then resumes at `perf_modelling` from the persisted candidates and, on sign-off, moves the request to `architecture.refinement_history[]`. Re-entry is manual: nothing dispatches architecture automatically.
+- `architecture`, `rtl`, `synthesis`, `sta`, `pd`, ... — per-domain signoff state. `rtl`, `verification_status`, `synthesis`, `dft`, `sta` and `pd` may carry `stale_reason`: set (with `signoff: false`) by the pipeline-orchestrator after an architecture refinement, cleared by the domain's own orchestrator when it signs off again. A non-null `stale_reason` means not signed off.
+- `architecture.candidates[]` — every candidate the architecture orchestrator evaluated, selected and rejected, with its PPA estimate, risk, `status` and `rejection_reason`. `architecture.refinement_needed` + `architecture.refinement_request` — set by synthesis, PD or STA when a measured gap is an architecture fault; the architecture orchestrator then resumes at `perf_modelling` from the persisted candidates and, on sign-off, moves the request to `architecture.refinement_history[]` with `status: "serviced"`. `refinement_request.status` is `open | claimed | serviced | abandoned` (absent = `open`); with no open `fix_request`, the pipeline-orchestrator claims the request, dispatches architecture, invalidates downstream sign-offs and stops at a `refinement_replay` approval (#135 Phase 1). Once the user approves it (an `approved_checkpoints[]` entry `{ "stage": "refinement_replay", "refinement_id": "<requested_at>" }`), the pipeline-orchestrator runs the replay chain, tracked in `refinement_replay` (`status` `running | halted | converged | diverged | superseded`, `replay_domains`, `completed_domains`, `current_domain`, `constraint_closed`, `halt_reason`, `outcome`), with the RTL orchestrator in rework mode (`rtl.rework`) (#150). `arch_refinement_iteration_count`, capped by `pipeline_config.max_arch_refinement_iterations` (default 1), counts refinements serviced in the current episode (falls back when a claim ends unserviced; resets when a chain converges or a refinement was replayed by hand; the user may reset it); `pipeline_config.replay_idle_minutes` (default 10) is how long a `running` chain may go without activity before the next pipeline run takes it as interrupted and resumes it.
 - `history[]` — append-only execution trace; one entry per **stage** (not per run — as of format_version 1.3), each with: `timestamp`, `agent`, `stage`, `decision` (`proceed|escalate|abandoned|await_approval`), `confidence` (`high|medium|low`), `failure_class` (see taxonomy below), `retry_strategy` (`none|regenerate|refine|escalate`, mapped from `failure_class`; format_version 1.5+), `suggested_next_step` (`proceed|loop_back_to:<stage>|retry_stage|escalate|abandon`), `reason`, `constraint_ref`
 - `fix_requests[]` — structured RTL fix requests written by verification/formal on DUT bug; consumed by RTL orchestrator and dispatched by pipeline-orchestrator (format_version 1.2+)
 - `cross_domain_iteration_count` — integer count of verification↔RTL feedback cycles driven by pipeline-orchestrator; capped at 3 before escalation
 - `pipeline_config.checkpoints` — list of stage names requiring human approval before the orchestrator may declare signoff (format_version 1.3+). Empty/absent ⇒ fully autonomous. Example: `["arch_signoff", "rtl_signoff", "signoff"]`. Written by user; never overwritten by orchestrators.
 - `approved_checkpoints[]` — checkpoints cleared by the user. Each entry: `{ "stage": "<name>", "approved_at": "<ISO-8601>", "approved_by": "user" }` (format_version 1.3+).
-- `pending_approval` — non-null when a human decision is required. Field `type` distinguishes: `"checkpoint"` (proactive gate set by a domain orchestrator at its sign-off boundary), `"constraint_gap"` (a required constraint is missing, set by a domain orchestrator at stage-entry validation) and `"escalation"` (failure-driven, set only by pipeline-orchestrator). A domain orchestrator that escalates on an exhausted loop cap or an upstream fault records it in its terminal `history[]` entry and leaves `pending_approval` unset. Additional fields: `stage` (checkpoint stage name or null), `agent` (orchestrator that set it), `reason`, `fix_request_id`, `last_summary`, `requires_user`.
+- `pending_approval` — non-null when a human decision is required. Field `type` distinguishes: `"checkpoint"` (proactive gate set by a domain orchestrator at its sign-off boundary), `"constraint_gap"` (a required constraint is missing, set by a domain orchestrator at stage-entry validation), `"escalation"` (failure-driven, set only by pipeline-orchestrator) and `"refinement_replay"` (set only by pipeline-orchestrator after a serviced architecture refinement; adds `refinement_id`, `replay_domains`, `selected_candidate`, `constraint_ref`, `measured`, `refinement_requested_by`; cleared by the pipeline-orchestrator when it starts an approved replay chain, never overwritten or cleared by a domain orchestrator). A domain orchestrator that escalates on an exhausted loop cap or an upstream fault records it in its terminal `history[]` entry and leaves `pending_approval` unset. A domain orchestrator writes its gate's entry only when `pending_approval` is null or already holds that gate's own entry (same `type`, `agent` and `stage`), and clears it only while it still holds that entry; any other entry is left in place (shared Stage Gating rule, item 5). Additional fields: `stage` (checkpoint stage name or null), `agent` (orchestrator that set it), `reason`, `fix_request_id`, `last_summary`, `requires_user`.
 
-`failure_class` values in `history[]` entries: `none` (PASS), `functional`, `timing`, `power_area`, `drc_lvs`, `coverage_gap`, `connectivity`, `tool_error`, `input_setup`, `spec_gap`, `resource_limit`. Distinct from `fix_request.failure_class` which is scoped to verification/formal root causes.
+`failure_class` values in `history[]` entries: `none` (PASS), `functional`, `timing`, `power_area`, `drc_lvs`, `coverage_gap`, `connectivity`, `tool_error`, `input_setup`, `tool_missing` (the tool did not run: not installed, not loaded, too old or unlicensed; always escalates, #152), `spec_gap`, `resource_limit`. Distinct from `fix_request.failure_class` which is scoped to verification/formal root causes.
 
 `format_version` tiers:
 - `"1.1"` — `fix_requests[]` and `cross_domain_iteration_count` present

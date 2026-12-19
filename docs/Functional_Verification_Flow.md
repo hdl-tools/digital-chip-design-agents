@@ -331,9 +331,12 @@ before RTL sign-off.
 | Signoff| Tape-out gate    | Unlimited| Full suite, 10,000 seeds        |
 
 ## Pass Criteria (Sign-off)
-- 0 simulation failures (not counting known waived bugs)
+- 0 simulation failures (not counting known waived bugs, each naming its open fix request);
+  every failure is triaged (DUT bug / testbench bug / not reproducible) — never answered with
+  more random seeds
 - 0 UVM FATAL or UVM ERROR messages
-- All coverage targets met
+- All coverage targets met: functional, line, branch, toggle, FSM state, FSM transition and
+  assertion, each against `design_state.constraints.coverage.*`
 - Formal: all properties proven
 - All open bugs: P0/P1 closed; P2/P3 documented
 

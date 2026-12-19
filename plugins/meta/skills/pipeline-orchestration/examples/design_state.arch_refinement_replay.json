@@ -1,0 +1,180 @@
+{
+  "_comment": "The architecture orchestrator serviced the refinement (request archived as serviced, new selected_candidate). The pipeline-orchestrator then cleared every downstream sign-off with a stale_reason and stopped at a refinement_replay approval listing the domains to re-run, in order. Approving it (an approved_checkpoints[] entry with stage refinement_replay and this refinement_id) lets the pipeline-orchestrator run the replay chain (#150).",
+  "format_version": "1.5",
+  "design_name": "example_dsp_core",
+  "created_at": "2026-05-01T09:00:00Z",
+  "updated_at": "2026-05-02T16:10:00Z",
+  "constraints": {
+    "clock": {
+      "clk_mhz": 500,
+      "clk_uncertainty_ps": 50
+    },
+    "timing": {
+      "wns_ns_target": 0,
+      "tns_ns_target": 0
+    },
+    "area": {
+      "area_um2": 2000000,
+      "utilization_pct_target": 75,
+      "utilization_pct_max": 85
+    },
+    "power": {
+      "power_mw": 100
+    }
+  },
+  "architecture": {
+    "selected_candidate": "pipelined_mac_array_5stage",
+    "candidates": [
+      {
+        "name": "iterative_mac",
+        "profile": "conservative",
+        "freq_mhz": 550,
+        "area_um2": 900000,
+        "power_mw": 40,
+        "risk": "low",
+        "assumptions": [
+          "single shared multiplier",
+          "4-cycle MAC latency"
+        ],
+        "status": "rejected",
+        "rejection_reason": "throughput 0.25 MAC/cycle misses the 1 MAC/cycle target",
+        "evaluated_in_run": "architecture_20260501_090000123_a1b2c3"
+      },
+      {
+        "name": "pipelined_mac_array",
+        "profile": "balanced",
+        "freq_mhz": 520,
+        "area_um2": 1800000,
+        "power_mw": 85,
+        "risk": "medium",
+        "assumptions": [
+          "4-lane array",
+          "4-stage pipeline"
+        ],
+        "status": "rejected",
+        "rejection_reason": "synthesis measured WNS -0.42 ns at ss_setup: the 4-stage multiplier pipeline cannot reach 500 MHz",
+        "evaluated_in_run": "architecture_20260501_090000123_a1b2c3"
+      },
+      {
+        "name": "systolic_8x8",
+        "profile": "aggressive",
+        "freq_mhz": 600,
+        "area_um2": 2600000,
+        "power_mw": 140,
+        "risk": "high",
+        "assumptions": [
+          "8x8 systolic grid",
+          "weight-stationary dataflow"
+        ],
+        "status": "rejected",
+        "rejection_reason": "area 2600000 um2 and power 140 mW both exceed the 2000000 um2 / 100 mW budgets",
+        "evaluated_in_run": "architecture_20260501_090000123_a1b2c3"
+      },
+      {
+        "name": "pipelined_mac_array_5stage",
+        "profile": "balanced",
+        "freq_mhz": 540,
+        "area_um2": 1880000,
+        "power_mw": 90,
+        "risk": "medium",
+        "assumptions": [
+          "4-lane array",
+          "5-stage pipeline (multiplier split across two stages)"
+        ],
+        "status": "selected",
+        "rejection_reason": null,
+        "evaluated_in_run": "architecture_20260502_150100456_d4e5f6"
+      }
+    ],
+    "microarch_doc": "docs/dsp_core_microarch.md",
+    "signoff": true,
+    "refinement_needed": false,
+    "refinement_request": null,
+    "refinement_history": [
+      {
+        "requested_by": "synthesis-orchestrator",
+        "requested_at": "2026-05-02T14:20:00Z",
+        "failure_class": "timing",
+        "constraint_ref": "clock.clk_mhz",
+        "measured": "WNS -0.42 ns at ss_setup (achieved ~454 MHz vs 500 MHz target)",
+        "reason": "critical path is the 4-stage multiplier pipeline's second stage at every compile strategy tried (3); retiming and RTL restructuring cannot add a stage, so the pipeline depth the architecture chose is the limit",
+        "evidence_path": "syn/reports/timing_ss_setup.rpt",
+        "status": "serviced",
+        "claimed_at": "2026-05-02T15:00:00Z",
+        "serviced_by_run": "architecture_20260502_150100456_d4e5f6",
+        "outcome": "pipelined_mac_array_5stage re-estimated at 540 MHz against clock.clk_mhz 500"
+      }
+    ]
+  },
+  "synthesis": {
+    "tool": "yosys",
+    "pdk": "sky130",
+    "netlist": "syn/out/dsp_core.v",
+    "wns_ns": -0.42,
+    "cells": 48210,
+    "area_um2": 1710000,
+    "lec_unmatched": 0,
+    "signoff": false,
+    "stale_reason": "architecture refinement requested 2026-05-02T14:20:00Z by synthesis-orchestrator (clock.clk_mhz: WNS -0.42 ns at ss_setup) was serviced by architecture_20260502_150100456_d4e5f6; selected_candidate is now pipelined_mac_array_5stage and these results predate it"
+  },
+  "history": [
+    {
+      "timestamp": "2026-05-02T14:20:00Z",
+      "agent": "synthesis-orchestrator",
+      "stage": "compile_final",
+      "decision": "escalate",
+      "confidence": "high",
+      "failure_class": "timing",
+      "retry_strategy": "refine",
+      "suggested_next_step": "escalate",
+      "reason": "timing: WNS -0.42 ns at ss_setup against clock.clk_mhz 500 after 3 compile strategies; fault is the architecture's multiplier pipeline depth - set architecture.refinement_needed; re-invoke the architecture orchestrator",
+      "constraint_ref": "clock.clk_mhz"
+    },
+    {
+      "timestamp": "2026-05-02T16:10:00Z",
+      "agent": "pipeline-orchestrator",
+      "stage": "refinement_handoff",
+      "decision": "await_approval",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "escalate",
+      "reason": "architecture refinement serviced by architecture_20260502_150100456_d4e5f6; invalidated rtl, verification_status, synthesis; replay rtl-design -> verification -> synthesis awaits approval",
+      "constraint_ref": "clock.clk_mhz"
+    }
+  ],
+  "rtl": {
+    "top_module": "dsp_core",
+    "files": [
+      "rtl/dsp_core.sv"
+    ],
+    "lint_clean": true,
+    "cdc_clean": true,
+    "signoff": false,
+    "stale_reason": "architecture refinement requested 2026-05-02T14:20:00Z by synthesis-orchestrator (clock.clk_mhz: WNS -0.42 ns at ss_setup) was serviced by architecture_20260502_150100456_d4e5f6; selected_candidate is now pipelined_mac_array_5stage and these results predate it"
+  },
+  "verification_status": {
+    "coverage_pct": 98.5,
+    "sim_signoff": false,
+    "signoff": false,
+    "stale_reason": "architecture refinement requested 2026-05-02T14:20:00Z by synthesis-orchestrator (clock.clk_mhz: WNS -0.42 ns at ss_setup) was serviced by architecture_20260502_150100456_d4e5f6; selected_candidate is now pipelined_mac_array_5stage and these results predate it"
+  },
+  "pending_approval": {
+    "type": "refinement_replay",
+    "stage": null,
+    "agent": "pipeline-orchestrator",
+    "reason": "architecture refinement serviced; approve the replay to have the pipeline-orchestrator run rtl-design, verification, synthesis in order against selected_candidate pipelined_mac_array_5stage and confirm clock.clk_mhz closed, or re-run them yourself and clear pending_approval",
+    "fix_request_id": null,
+    "refinement_id": "2026-05-02T14:20:00Z",
+    "replay_domains": [
+      "rtl-design",
+      "verification",
+      "synthesis"
+    ],
+    "selected_candidate": "pipelined_mac_array_5stage",
+    "constraint_ref": "clock.clk_mhz",
+    "measured": "WNS -0.42 ns at ss_setup (achieved ~454 MHz vs 500 MHz target)",
+    "refinement_requested_by": "synthesis-orchestrator",
+    "requires_user": true
+  }
+}

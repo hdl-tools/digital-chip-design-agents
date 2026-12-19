@@ -66,8 +66,18 @@ marketplace. First register the marketplace, then install the domains you need:
 /plugin marketplace add github:hdl-tools/digital-chip-design-agents
 ```
 
+**Always install `chip-design-infrastructure`.** It carries the memory resolver every
+orchestrator runs at session start; without it (and with no `CHIP_DESIGN_MEMORY_ROOT` set) the
+orchestrators stop before their first stage. Install `chip-design-meta` too if you want the
+pipeline-orchestrator to route fix requests and architecture refinements between domains.
+
+```text
+/plugin install chip-design-infrastructure@digital-chip-design-agents
+/plugin install chip-design-meta@digital-chip-design-agents
+```
+
 <details>
-<summary>Individual plugin install commands (click to expand)</summary>
+<summary>Domain plugin install commands (click to expand)</summary>
 
 ```text
 /plugin install chip-design-architecture@digital-chip-design-agents
@@ -106,7 +116,10 @@ bash /path/to/digital-chip-design-agents/install.sh --ide gemini
 # OpenCode — creates opencode.json in your project; use /mode chip-<domain> to activate
 bash /path/to/digital-chip-design-agents/install.sh --ide opencode
 
-# OpenAI Codex CLI — creates AGENTS.md in your project (or ~/.codex/instructions.md with --global)
+# OpenAI Codex CLI — writes AGENTS.md in your project (or $CODEX_HOME/AGENTS.md, default
+# ~/.codex/AGENTS.md, with --global). Only the block between the
+# digital-chip-design-agents BEGIN/END markers is ours; the rest of the file is kept.
+# An earlier release wrote ~/.codex/instructions.md, which Codex does not read: delete it.
 bash /path/to/digital-chip-design-agents/install.sh --ide codex
 
 # All IDEs at once (also installs Claude Code)
@@ -117,6 +130,40 @@ bash /path/to/digital-chip-design-agents/install.sh --ide all
 
 Domain knowledge is loaded directly from the plugin source files — no duplicate content.
 Re-run the install command to pick up any future updates.
+
+## Wrappers, MCP servers and analysis tools
+
+The EDA wrappers (`wrap-*.sh`), the MCP servers and their configs, and the analysis tools
+(`experience_search.py`, `qor_trends.py`) run outside a checkout too. Every installer run
+(Options A, B and D, whatever the target) ends with `memory_root.py --init`, which installs them
+as a **runtime tree**:
+
+```text
+<data>/chip-design-agents/digital/runtime/
+  plugins/infrastructure/tools/   wrappers and MCP server scripts
+  plugins/infrastructure/mcp/     mcp-*.json, paths already pointing at this tree
+  tools/                          experience_search.py, qor_trends.py
+```
+
+`<data>` is `$XDG_DATA_HOME` (default `~/.local/share`), or `%LOCALAPPDATA%` on Windows. For
+Claude Code the installers also put `tools/` and `mcp/` in the infrastructure plugin's cache
+directory. Agents look for wrappers in a checkout, then the plugin cache, then the runtime tree.
+
+After a marketplace install (Option C), install the runtime tree once from the marketplace's
+clone of this repository, usually `~/.claude/plugins/marketplaces/digital-chip-design-agents`:
+
+```bash
+python3 ~/.claude/plugins/marketplaces/digital-chip-design-agents/plugins/infrastructure/skills/memory-keeper/memory_root.py --init
+```
+
+**Registering an MCP server.** Claude Code reads MCP servers from a project's `.mcp.json` or
+from `claude mcp add` — not from `.claude/settings.json`. Take a server entry from a runtime
+config and register it, for example:
+
+```bash
+claude mcp add-json yosys "$(python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["mcpServers"]["yosys"]))' \
+  ~/.local/share/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/mcp-yosys.json)"
+```
 
 ## Usage — describe your task in natural language
 

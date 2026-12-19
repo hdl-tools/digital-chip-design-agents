@@ -67,7 +67,7 @@ contract; these strict task checks do not enable or change the default flow.
 ## Invocation
 
 - **If invoked by a user** presenting a synthesis task: immediately spawn the
-  `digital-chip-design-agents:synthesis-orchestrator` agent and pass the full
+  `chip-design-synthesis:synthesis-orchestrator` agent and pass the full
   user request and any available context. Do not execute stages directly.
 - **If invoked by the `synthesis-orchestrator` mid-flow**: do not spawn a new
   agent. Treat this file as read-only — return the requested stage rules,
@@ -81,8 +81,24 @@ delegation and must never happen.
 `<MEM>` below is the resolved memory root, never the literal `memory/` directory.
 For strict tasks use Runtime Path Handoff. In non-strict mode: an
 explicit `--memory-root`, else `$CHIP_DESIGN_MEMORY_ROOT`, else the central default, else
-the in-repo seed (`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`
-prints it; the orchestrator's `## Memory` section is authoritative).
+the in-repo seed. Resolve it first with the resolver, `memory_root.py` (where the
+orchestrator is loaded, its `## Memory` section is authoritative and says the same):
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory.
 
 Before executing or advising on **any** stage, read the following files if they exist:
 
@@ -210,8 +226,20 @@ When used inside OpenROAD Flow Scripts (ORFS) or LibreLane, the Yosys log appear
 2. `create_generated_clock`: all derived/divided clocks with correct source
 3. `set_clock_uncertainty`: setup = skew + jitter — use `design_state.constraints.timing.clk_uncertainty_ps` if set; otherwise 200–500 ps pre-CTS (default: see `constraints.timing.clk_uncertainty_ps`, schema default null → use 200–500 ps rule-of-thumb)
 4. `set_input_delay` / `set_output_delay`: all primary IOs constrained
-5. `set_false_path`: multi-clock crossings, test modes, async resets
-6. `set_multicycle_path`: both setup (-setup N) and hold (-hold 1) must be set
+5. `set_false_path`: only for paths with no functional timing requirement — static
+   configuration registers written while the logic they feed is idle, or a test-only path in
+   the functional mode (the test mode times it). Never for:
+   - **async reset/set release** — the deassertion is timed by recovery/removal checks;
+   - **clock-domain crossings** — put unrelated clocks in `set_clock_groups -asynchronous`,
+     and bound multi-bit crossings (gray-coded pointers, handshake/mux-recirculation data)
+     with `set_max_delay -datapath_only` (one destination clock period, or what the CDC
+     scheme requires) or a bus-skew constraint; a false path hides metastability risk
+6. `set_multicycle_path`: pair every `-setup N` with its hold companion `-hold N-1` on the same
+   from/to points, so the hold check returns to the edge before the setup capture edge. With
+   tool defaults (setup moves the capture edge, `-end`; hold moves the launch edge, `-start`)
+   this holds for one clock; between clocks of different period name `-start` or `-end` on
+   both commands and confirm the hold edge in a `report_timing -delay_type min` path.
+   `-hold 1` is right only for N = 2; for N ≥ 3 it over-constrains hold
 7. `set_dont_touch`: IPs, memory macros, hand-crafted cells
 8. `set_max_fanout`: from `design_state.constraints.timing.fanout_max` (default: 32)
 9. `set_max_transition`: per technology DRC rule
@@ -221,8 +249,10 @@ When used inside OpenROAD Flow Scripts (ORFS) or LibreLane, the Yosys log appear
 | Mistake | Consequence |
 |---------|------------|
 | Missing generated clock | Path unconstrained — may miss timing |
-| MCP without hold correction | Hold violations introduced |
+| MCP without hold correction | Hold checked a cycle late — violations hidden |
+| MCP with `-hold 1` for N ≥ 3 | Hold over-constrained — needless hold buffers |
 | False path too broad | Real timing issues masked |
+| False path on reset release or CDC data | Recovery/removal and crossing delay never checked |
 | No operating conditions set | Wrong library corner used |
 
 ### QoR Metrics to Evaluate
@@ -303,11 +333,16 @@ When used inside OpenROAD Flow Scripts (ORFS) or LibreLane, the Yosys log appear
 ### LEC Requirements
 - Golden: RTL (post-lint, post-CDC-clean)
 - Revised: gate-level netlist
-- Result: all points EQUIVALENT
-- Any UNMATCHED point: must be resolved before PD
+- Guidance: read this run's SVF (DC/Fusion) or guide files (Genus `write_do_lec`) — without them
+  merged and constant registers show up as unmatched
+- Result: 0 non-equivalent, 0 aborted and 0 unmatched points, each reported separately
+- Non-equivalent: a real mismatch — re-compile once, then escalate with the points
+- Aborted: re-run with more effort or a partitioned compare; never counted as equivalent
+- Unmatched: a mapping/setup problem — fix the guidance, never re-compile for it; resolve
+  before PD
 
 ### QoR Metrics to Evaluate
-- LEC: 100% EQUIVALENT
+- LEC: 0 non-equivalent, 0 aborted, 0 unmatched
 - No black boxes
 - No combinational loops
 - Scan chain integrity: verified

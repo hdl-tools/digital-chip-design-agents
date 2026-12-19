@@ -68,7 +68,7 @@ contract; these strict task checks do not enable or change the default flow.
 
 When this skill is loaded and a user presents a verification task, **do not
 execute stages directly**. Immediately spawn the
-`digital-chip-design-agents:verification-orchestrator` agent and pass the full
+`chip-design-verification:verification-orchestrator` agent and pass the full
 user request and any available context to it. The orchestrator enforces the stage
 sequence, loop-back rules, and sign-off criteria defined below.
 
@@ -81,8 +81,24 @@ question rather than requesting a full flow execution.
 `<MEM>` below is the resolved memory root, never the literal `memory/` directory.
 For strict tasks use Runtime Path Handoff. In non-strict mode: an
 explicit `--memory-root`, else `$CHIP_DESIGN_MEMORY_ROOT`, else the central default, else
-the in-repo seed (`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`
-prints it; the orchestrator's `## Memory` section is authoritative).
+the in-repo seed. Resolve it first with the resolver, `memory_root.py` (where the
+orchestrator is loaded, its `## Memory` section is authoritative and says the same):
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory.
 
 Before executing or advising on **any** stage, read the following files if they exist:
 
@@ -632,8 +648,8 @@ for that simulator, never as 0 % and never as a coverage FAIL.
 When the user asks to **review** coverage holes rather than close them (`coverage_mode:
 report_only`, set by the orchestrator per its Behaviour Rule 14):
 1. Collect, merge and report as above; do **not** write tests, constraints or waivers, and do not
-   take the `coverage_analysis` loop-backs (line < 95 % → `directed_tests`, functional < 100 % →
-   `constrained_random`) — the stage result is the report
+   take the `coverage_analysis` loop-backs (functional and toggle → `constrained_random`; line,
+   branch, FSM and assertion → `directed_tests`) — the stage result is the report
 2. Rank the holes, highest first: FSM states and transitions never reached; error, `default` and
    illegal-state branches; reset, flush and abort paths; CDC and synchroniser paths; then other
    branches, conditions, toggles and lines. Within a class, rank by the size of the uncovered block
@@ -732,6 +748,14 @@ report_only`, set by the orchestrator per its Behaviour Rule 14):
    there is none, wait with one bounded blocking command per turn
    (`timeout 1800 bash -c 'while ! test -s <results.xml>; do sleep 30; done'`), never repeated
    short status polls. A ~24-suite smoke exhausted an 80-turn budget through polling
+6. **Triage every failure before any re-run.** A failing test is a bug, never a reason for more
+   seeds. Reproduce it with its recorded seed and command, then classify it: **DUT bug** — write a
+   `fix_request` and escalate (orchestrator Behaviour Rule 4); **testbench bug** (checker,
+   scoreboard, reference model, sequence, or a constraint that produced illegal stimulus) — fix it
+   at `uvm_tb_build` and re-run that test with the same seed before the full regression; **not
+   reproducible** — re-run once, then escalate with the seed, command and log that could not be
+   replayed. A failure waived as a known bug names its open `fix_request` id; any other waiver is
+   an unexplained failure
 
 ### Pass Criteria
 - 0 simulation failures (excluding waived known bugs)
@@ -748,6 +772,7 @@ report_only`, set by the orchestrator per its Behaviour Rule 14):
 
 ### Output Required
 - Regression pass/fail report (per simulator, per shard, from `results.xml`)
+- Failure triage log: each failing test, seed, class (DUT / testbench / not reproducible), evidence, owner
 - Final merged coverage report
 - Open bug list
 - Sign-off checklist

@@ -32,11 +32,13 @@ from pathlib import Path
 # root resolver. plugins/infrastructure/tools/mcp-memory.py -> repo root is parents[3].
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# Check the calling script's source before importing any repository dependency.
-# Do not rely on a resolver imported from an unverified cache to do this check.
-if (("__main__" == __name__ and "--require-strict" in sys.argv[1:])
-        or "CHIP_DESIGN_SOURCE_ROOT" in os.environ
-        or os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0") != "0"):
+# Validate source binding before importing any repository dependency.
+# A plugin-cache copy may use the installed runtime tree in legacy mode; strict
+# mode is deliberately pinned to the exact source tree that launched this tool.
+_STRICT_REQUESTED = ("__main__" == __name__ and "--require-strict" in sys.argv[1:])
+if ("CHIP_DESIGN_SOURCE_ROOT" in os.environ
+        or os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0") != "0"
+        or _STRICT_REQUESTED):
     if os.environ.get("CHIP_DESIGN_MEMORY_STRICT") != "1":
         raise SystemExit("Strict binding requires CHIP_DESIGN_MEMORY_STRICT=1")
     if os.environ.get("CHIP_DESIGN_SOURCE_ROOT") is None:
@@ -47,7 +49,22 @@ if (("__main__" == __name__ and "--require-strict" in sys.argv[1:])
         raise SystemExit("Strict mode requires CHIP_DESIGN_MEMORY_ROOT")
     sys.dont_write_bytecode = True
 
-_SEARCH_PATH = REPO_ROOT / "tools" / "experience_search.py"
+def _runtime_root() -> Path:
+    """The runtime tree every installer writes (memory_root.runtime_install_path)."""
+    if sys.platform.startswith("win"):
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME")
+        base = Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return base / "chip-design-agents" / "digital" / "runtime"
+
+
+_CANDIDATES = [REPO_ROOT / "tools" / "experience_search.py"]
+if "CHIP_DESIGN_SOURCE_ROOT" not in os.environ:
+    _CANDIDATES.append(_runtime_root() / "tools" / "experience_search.py")
+_SEARCH_PATH = next((path for path in _CANDIDATES if path.is_file()), None)
+if _SEARCH_PATH is None:
+    raise SystemExit("tools/experience_search.py not found; reinstall the runtime or use a checkout")
 
 _spec = importlib.util.spec_from_file_location("experience_search", _SEARCH_PATH)
 experience_search = importlib.util.module_from_spec(_spec)

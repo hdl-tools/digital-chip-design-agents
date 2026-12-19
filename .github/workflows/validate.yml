@@ -129,6 +129,9 @@ jobs:
       - name: Check shared orchestrator sections are in sync
         run: python3 tools/sync_agent_sections.py --check
 
+      - name: Check every manifest carries the package.json version
+        run: python3 tools/set_version.py --check
+
       - name: Check skill count matches marketplace registrations
         run: |
           python3 << 'PYEOF'

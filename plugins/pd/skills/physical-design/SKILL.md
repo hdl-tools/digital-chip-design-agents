@@ -67,7 +67,7 @@ contract; these strict task checks do not enable or change the default flow.
 ## Invocation
 
 - **If invoked by a user** presenting a physical design task: immediately spawn
-  the `digital-chip-design-agents:physical-design-orchestrator` agent and pass
+  the `chip-design-pd:physical-design-orchestrator` agent and pass
   the full user request and any available context. Do not execute stages directly.
 - **If invoked by the `physical-design-orchestrator` mid-flow**: do not spawn a
   new agent. Treat this file as read-only — return the requested stage rules,
@@ -81,8 +81,24 @@ delegation and must never happen.
 `<MEM>` below is the resolved memory root, never the literal `memory/` directory.
 For strict tasks use Runtime Path Handoff. In non-strict mode: an
 explicit `--memory-root`, else `$CHIP_DESIGN_MEMORY_ROOT`, else the central default, else
-the in-repo seed (`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`
-prints it; the orchestrator's `## Memory` section is authoritative).
+the in-repo seed. Resolve it first with the resolver, `memory_root.py` (where the
+orchestrator is loaded, its `## Memory` section is authoritative and says the same):
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory.
 
 Before executing or advising on **any** stage, read the following files if they exist:
 
@@ -214,7 +230,9 @@ Resume from step: `openlane --from <step_name> <config.json>`
 6. Scan chains: re-order after placement for minimum wirelength
 
 ### QoR Metrics to Evaluate
-- Pre-CTS WNS: > −0.3 ns (early stage gate; sign-off target is `constraints.timing.wns_ns_target`, default: 0)
+- Pre-CTS WNS: ≥ −10 % of the clock period (−0.1 × 1000 / `constraints.clock.clk_mhz` ns: −0.1 ns at
+  1 GHz, −0.5 ns at 200 MHz). An early gate, scaled to the clock so it means the same at every
+  frequency; the sign-off target is `constraints.timing.wns_ns_target` (default: 0)
 - Cell density hotspots: flag if any region > 90%
 - Max utilisation per partition: `design_state.constraints.area.utilization_pct_max`% (default: 85%); flag if exceeded
 - Estimated routing congestion overflow: flag if > 1%
@@ -239,7 +257,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 ### QoR Metrics to Evaluate
 - Global skew per domain: flag if > 1.5× `design_state.constraints.timing.skew_ps_max` ps (default threshold: 150 ps)
 - Max insertion delay: flag if > `design_state.constraints.timing.insertion_delay_ps_max` ps (default: 500 ps)
-- Post-CTS WNS (setup): flag if < −0.2 ns
+- Post-CTS WNS (setup): flag if below −5 % of the clock period (−0.05 × 1000 / `constraints.clock.clk_mhz` ns)
 - Post-CTS hold slack: must be ≥ 0 before routing
 
 ### Output Required
@@ -323,8 +341,8 @@ Resume from step: `openlane --from <step_name> <config.json>`
 
 ### QoR Metrics to Evaluate
 - WNS: ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) all corners
-- TNS: = `design_state.constraints.timing.tns_ns_target` (default: 0) all corners
-- Hold slack: ≥ 0 after fixing
+- TNS: ≥ `design_state.constraints.timing.tns_ns_target` (default: 0) all corners
+- Hold WNS: ≥ `design_state.constraints.timing.hold_wns_ns_target` (default: 0) after fixing
 - ECO cell count: flag if > 2% of total cells
 
 ### Output Required
@@ -338,7 +356,10 @@ Resume from step: `openlane --from <step_name> <config.json>`
 ## Stage: power_optimization
 
 ### Domain Rules
-1. Dynamic: clock gating insertion, operand isolation, multi-Vt swapping
+1. Dynamic: multi-Vt swapping, resizing and other function-preserving changes. Clock-gating
+   insertion and operand isolation change the logic: they belong in synthesis (or in PD
+   before routing). Any such change here requires a post-change equivalence check against
+   the pre-change netlist before the stage passes
 2. Leakage: swap non-critical cells to HVT; verify timing after each batch
 3. Power domains: validate UPF (isolation, level-shifters, retention regs)
 4. Voltage islands: verify IR drop per domain
@@ -418,8 +439,13 @@ Resume from step: `openlane --from <step_name> <config.json>`
 | Check | Criterion |
 |-------|-----------|
 | Setup WNS | ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) all corners |
-| Setup TNS | = `design_state.constraints.timing.tns_ns_target` (default: 0) all corners |
-| Hold WNS | ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) all corners |
+| Setup TNS | ≥ `design_state.constraints.timing.tns_ns_target` (default: 0) all corners |
+| Hold WNS | ≥ `design_state.constraints.timing.hold_wns_ns_target` (default: 0) all corners |
+| Hold TNS | ≥ `design_state.constraints.timing.hold_tns_ns_target` (default: 0) all corners |
+| Max transition / capacitance / fanout | 0 violations (library limits, `constraints.timing.transition_ps_max` / `fanout_max`) |
+| Crosstalk | Timing with SI delta delay; 0 noise (glitch) violations |
+| Min pulse width / clock-gating / recovery-removal | 0 violations |
+| Test-mode timing | Scan shift and capture met (designs with DFT) |
 | DRC violations | = 0 |
 | LVS errors | = 0 |
 | Antenna violations | = 0 |
@@ -427,6 +453,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 | EM violations | = 0 (or recorded as not checked, which blocks sign-off) |
 | Total power | ≤ `design_state.constraints.power.power_mw` when set; recorded only in a comparison run |
 | Metal density | Within foundry window |
+| Post-route LEC | Final logical netlist vs the netlist PD received (post-DFT): 0 non-equivalent, 0 aborted, 0 unmatched (physical-only cells — fillers, decaps, diodes, tap cells — excluded or black-boxed identically and listed) |
 
 Timing and power in this table come from the signoff STA/power engine on parasitics from
 `extraction`, not from the implementation tool's internal estimate. When flows from different
@@ -829,6 +856,8 @@ clock and corners.
 **Optional (schema defaults apply when absent):**
 - `constraints.timing.wns_ns_target` (default: 0) — WNS sign-off threshold
 - `constraints.timing.tns_ns_target` (default: 0) — TNS sign-off threshold
+- `constraints.timing.hold_wns_ns_target` (default: 0) — hold WNS sign-off threshold
+- `constraints.timing.hold_tns_ns_target` (default: 0) — hold TNS sign-off threshold
 - `constraints.timing.skew_ps_max` (default: 100) — CTS skew target
 - `constraints.timing.transition_ps_max` (default: 200) — clock transition limit
 - `constraints.timing.insertion_delay_ps_max` (default: 500) — max clock insertion delay
