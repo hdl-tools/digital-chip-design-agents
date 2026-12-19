@@ -180,10 +180,13 @@ pre-ECO vs post-ECO, etc.) are logically equivalent.
 2. Read revised: post-synthesis netlist or post-ECO netlist
 3. Map points: match sequential/combinational key points
 4. Verify all points: compare cone-of-influence
-5. Report: EQUIVALENT / UNMATCHED / ABORTED
+5. Report: NON-EQUIVALENT / ABORTED / UNMATCHED counts separately; all three must be 0.
+   Non-equivalent is a real mismatch (back to synthesis/PD or RTL); aborted is unknown (re-run
+   with more effort); unmatched is a mapping/setup problem (SVF, guide files, name rules)
 
 ## Domain Rules
-1. Always use same SDC for both golden and revised
+1. Combinational equivalence reads no SDC: constants and modes are set identically on both
+   sides in the compare setup
 2. Scan mode: flatten scan chains for LEC or use scan-unaware mode
 3. Black boxes: handle consistently in both netlists
 4. Clock gating: verify gating logic is preserved
@@ -192,7 +195,7 @@ pre-ECO vs post-ECO, etc.) are logically equivalent.
 
 ## Common LEC Failures
 - Optimizer removed logic (verify with tool report)
-- SDC mismatch between RTL and netlist
+- Missing synthesis guidance (SVF / guide files) — shows up as unmatched points
 - Scan chain reordering introduced difference
 - Black box in one but not other
 

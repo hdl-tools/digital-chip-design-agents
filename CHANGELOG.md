@@ -2,6 +2,531 @@
 
 ## [Unreleased]
 
+### Plugin versions follow the release, so marketplace installs see updates
+
+- All 16 `plugin.json` files move to 1.10.0. They still read 1.2.2 to 1.5.0 on master after
+  the 1.10.0 release, because `release.yml` stamped the tag only into the npm package and the
+  release archive. Claude Code compares these versions to offer an update, so marketplace
+  installs would not have been offered 1.10.0.
+- New `tools/set_version.py`: `X.Y.Z` sets `package.json`, `marketplace.json` and every
+  `plugin.json` (only the version value changes); `--check` fails if any differs from
+  `package.json`. CI runs `--check`; the release workflow refuses a tag that does not match
+  `package.json`.
+- Plugins now share one version. `CONTRIBUTING.md` documents the release step.
+
+## [1.10.0] — 2026-12-17
+
+Closed-loop architecture refinement, commercial sign-off flows, and the fixes from an
+independent review of the suite (#154–#162). Highlights:
+
+- **Architecture refinement, end to end.** Synthesis, PD or STA can send architecture back to
+  refine its candidate (#35). The pipeline orchestrator dispatches the refinement, marks the
+  sign-offs it obsoletes as stale (#135), and after your approval replays the stale domains
+  one at a time, resumable across interruptions, checking that the original constraint closed
+  (#150). The replay chain's counter, resume and divergence paths were fixed in #154.
+- **Commercial RTL→GDS.** PD gains `extraction` and `ir_em` stages, plus PD and sign-off
+  wrappers, a fair three-flow comparison and measured Tool Notes from Sky130 runs. SpyGlass
+  and Tessent runs must prove they ran. Verification can port an existing testbench to
+  VCS or Xcelium.
+- **A 12th failure class, `tool_missing`.** A tool that is not installed, not on PATH, not
+  licensed or too old now always escalates; it is never retried or looped back (#152).
+- **Sign-off correctness.**
+  - Timing sign-off checks TNS and hold and runs electrical checks (#158).
+  - Equivalence checking counts every verdict, including a post-route LEC (#157).
+  - DFT inserts BIST and JTAG before scan and ATPG (#159).
+  - Verification triages regression failures and closes its coverage routes; formal routes
+    counterexamples to RTL or to its environment (#160).
+- **State and references.** Each orchestrator writes only its own part of
+  `design_state.json` (#155). Agents and skills name each other by plugin name (#156).
+- **Install and runtime.**
+  - The memory root resolves in any consumer project, for every IDE (#136).
+  - Wrappers, MCP servers and the analysis tools work outside a checkout (#161).
+  - Installer, memory-tool and docs fixes (#162).
+- **Docs.** README diagrams, and a docs pass after #154–#162.
+
+### Docs: diagrams and a documentation pass after #154–#162
+
+- `README.md` gains an "At a Glance" panel and Mermaid diagrams: the end-to-end pipeline, the
+  loop every orchestrator runs, failure-class routing, the verification↔RTL `fix_request`
+  loop, architecture refinement and replay, and the memory system. Plugin descriptions now
+  name DFT's BIST/JTAG-before-scan order, PD's extraction and IR/EM stages, regression triage
+  and the refinement replay.
+- `docs/PIPELINE.md`: the Physical Design example had lost `extraction` and `ir_em` and
+  restated loop-back caps; it now shows the current sequence, a stage-sequence table for all
+  15 domain orchestrators, a Mermaid pipeline map and a "Cross-Domain Loops" section. A new
+  test, `test_pipeline_doc_stage_table_matches_agents`, holds the table to the agent files.
+- `docs/MASTER_INDEX.md`: DFT listed in its new order; the agent-configuration block no
+  longer names a retired model or fixed token settings (each agent's frontmatter sets them);
+  15 flow documents, not 14; links the cross-domain loops.
+- `docs/PD_Flow_Architecture.md`: 10 stages, not 8; the model is the agent's `sonnet`.
+
+### issue #160: verification and formal routes, other domains' sign-off, turn budgets
+
+#### Fixed
+
+- **Verification: a failing regression test is triaged, not re-seeded.** `regression_signoff`
+  failures no longer loop to `constrained_random`. Each failing test is reproduced with its
+  recorded seed and classified: DUT bug → `fix_request` and escalate; testbench bug →
+  `uvm_tb_build` (max 3×) and re-run with the same seed; not reproducible → one re-run, then
+  escalate `input_setup`. New Behaviour Rule 15 and skill `regression_signoff` rule 6; the
+  regression report gains a failure triage log.
+- **Verification sign-off matches the skill's coverage targets.** Sign-off Criteria now require
+  functional, line, branch, toggle, FSM state, FSM transition and assertion coverage, each
+  against `design_state.constraints.coverage.*`. Every metric has a `coverage_analysis`
+  loop-back (FSM, branch and assertion holes → `directed_tests`; toggle → `constrained_random`).
+  A metric the simulator cannot collect (Verilator has no FSM or branch metric) is closed with
+  coverpoints or SVA covers, or reported NOT RUN.
+- **Formal: an assumption-caused counterexample has a route.** `fpv_run` hands every CEX to
+  `cex_analysis`; an RTL bug writes the `fix_request`, a wrong or missing assumption loops to
+  `environment_setup` (max 3×, then `spec_gap`).
+- **Formal: a vacuous proof is `functional`, not `tool_error`.** It is an over-constrained
+  environment or a never-firing antecedent; re-running reproduces it.
+- **Synthesis sign-off** adds TNS, area, power, black-box and combinational-loop criteria from
+  the skill checklist, with loop-backs for TNS and power and an escalation for a
+  combinational loop (it is in the RTL).
+- **FPGA `proto_signoff`** requires timing met at the recorded prototype clock on the bitstream
+  the tests ran on. WNS between the target and −0.5 ns now has a route: lower the prototype
+  clock first, then pipeline in `rtl_adaptation`.
+- **Questa CDC runs under `qverify`**, not `vsim` (the simulator). The infrastructure tool table
+  gains a `qverify` row (`lint_cdc`/`siemens`) and module-mapping row; 47 proprietary tools.
+- **Turn budgets**: STA `maxTurns` 60 → 120, formal 50 → 80, to fit the loops they describe.
+### issue #159: DFT inserts BIST and JTAG before scan, and signs off what its skill lists
+
+#### Fixed
+
+- **Stage order.** `dft_architecture → bist_insertion → jtag_setup → scan_insertion → atpg →
+  dft_signoff`. ATPG used to run before the MBIST controllers, TAP and boundary-scan cells were
+  inserted, so its coverage was not for the final netlist. A new rule re-runs `scan_insertion`
+  and `atpg` after any later netlist change (a BIST or JTAG fix, a test point). The skill's
+  stage sections and `docs/DFT_Flow.md` follow the new order.
+- **Sign-off matches the skill.** The agent's criteria add transition coverage, good-machine
+  simulation of the full pattern set with its negative control, patterns generated on the final
+  netlist, MBIST coverage and LEC against the pre-DFT netlist; coverage targets come from
+  `constraints.dft.*` instead of a hard-coded 99.0. New loop-backs cover a transition-coverage
+  shortfall, a good-machine mismatch and a failed LEC.
+- **CSRs stay on scan chains.** "Memory-mapped registers" are no longer excluded from scan; only
+  MBIST controllers and TAP/boundary-scan cells are, by decision.
+- **One compression rule.** Compression is decided at `dft_architecture` from the ATE budget
+  (above 100K flip-flops when none is given), replacing the contradictory 1M / 100K thresholds.
+### issue #157: equivalence checking counts every verdict
+
+#### Fixed
+
+- **Sign-off counts non-equivalent and aborted points.** The synthesis and formal
+  orchestrators gated on `lec_unmatched_points: 0` alone, so a netlist with failing or aborted
+  compare points could sign off. Both now require `lec_non_equivalent_points: 0`,
+  `lec_aborted_points: 0` and `lec_unmatched_points: 0` (a remaining unmatched waiver is named
+  with its reason). The formal skill explains the three counts and where each goes.
+- **Unmatched is a setup problem.** Synthesis no longer re-compiles for unmatched points: it
+  re-reads the compare with its SVF / guide files and otherwise escalates `input_setup`.
+  Non-equivalent points re-compile once and then escalate; aborted points re-run the compare
+  with more effort (`tool_error`). Formal routes the same three ways.
+- **Post-route LEC in PD sign-off.** The final logical netlist is compared against the netlist
+  PD received; CTS, scan reordering, ECOs and power optimisation all change it. Clock-gating
+  insertion and operand isolation after routing now require an equivalence check (they belong
+  in synthesis).
+- **No SDC in LEC.** The formal skill's "use the same SDC" rule and "SDC mismatch" fix row are
+  gone; combinational equivalence reads no SDC.
+- Experience records and `distill.py` / `qor_trends.py` track `lec_non_equivalent` and
+  `lec_aborted` next to `lec_unmatched`.
+### issue #158: timing sign-off rules
+
+#### Fixed
+
+- **Multicycle hold companion.** The synthesis and STA skills prescribed `-hold 1` for every
+  `-setup N`; they now require `-hold N-1` on the same from/to points (`-start`/`-end` named on
+  both when the clocks differ in period). `-hold 1` is right only for N = 2.
+- **Hold targets.** New constraint keys `timing.hold_wns_ns_target` and
+  `timing.hold_tns_ns_target` (default 0) in the documented defaults and the architecture
+  template. STA and PD judge hold against them, not the setup `wns_ns_target`, and PD no
+  longer reads the undefined `hold_ps_target` (multiplied by 1000) and gains a hold-TNS
+  criterion. TNS criteria are now "≥ target" (TNS is a sum of negative slacks).
+- **Electrical and other checks gate sign-off** in STA and PD: max transition / capacitance /
+  fanout, crosstalk (SI delta delay; noise violations), min pulse width, clock-gating,
+  recovery/removal, and test-mode timing. A check the engine cannot run (OpenSTA has no SI) is
+  recorded `not checked`, never clean.
+- **False-path guidance.** No more false-pathing async reset release (timed by
+  recovery/removal) or CDC data: unrelated clocks go in `set_clock_groups -asynchronous`,
+  multi-bit crossings get `set_max_delay -datapath_only` or a bus-skew constraint.
+- **STA ECO loop.** STA hands its ECO list to PD, which implements it and re-extracts; STA
+  re-times on the post-ECO netlist and SPEF. A fix needing more logic depth (retime, pipeline
+  stage) is escalated upstream instead of listed as an ECO.
+- **Exception revocation** loops back to `constraint_validation`, not `path_analysis`.
+- **PD thresholds** scale with the clock period (pre-CTS WNS ≥ −10 %, post-CTS flag at −5 %)
+  instead of fixed −0.5 / −0.3 / −0.2 ns, and PD gains loop-backs for a CTS failure (hold < 0
+  before routing, skew/insertion above limit) and for placement congestion.
+
+#### Docs
+
+- `docs/STA_Flow.md` and `docs/Logic_Synthesis_Flow.md` carry the same corrections.
+### issue #155: orchestrators keep to their own part of `design_state.json`
+
+Several orchestrators could overwrite or erase state another one owned. Approval scoping
+(#155 item 3) is tracked separately in #165.
+
+#### Fixed
+
+- **Gates no longer clobber `pending_approval`.** A checkpoint or constraint gate writes its
+  entry only when `pending_approval` is null or already holds that gate's own entry (same
+  `type`, `agent`, `stage`), and on re-invocation clears it only while it still holds that
+  entry. An escalation, a refinement replay or another agent's gate is left in place (shared
+  Stage Gating rule, item 5). Every domain agent's session-start read now extracts
+  `pending_approval`, `refinement_replay` and its own domain key.
+- **Formal can finish a replay.** `verification_status` is shared, so whichever of the
+  verification and formal orchestrators signs off last clears its `stale_reason`, once every
+  sign-off flag under it is `true` (shared Stale Sign-off rule).
+- **Architecture writes no longer reset a refinement request.** The merge template dropped
+  `refinement_needed`, `refinement_request` and `refinement_history`; only the closing path of
+  Behaviour Rule 10 changes them. Template `null`s fill absent `constraints` keys only, so a
+  value the user supplied after a constraint gap survives.
+- **PD checkpoint name.** The PD gate looked up `"pd_signoff"` while its stage, the docs and
+  examples use `"signoff"`; an approval could never release it.
+- **`constraint_ref` is always a constraint key.** The pipeline history template, RTL and
+  memory-IP closing rules and the verification and formal escalations put a `fix_request` id
+  there; they now set it to `null` and name the id in `reason`.
+- **Divergence check writes once.** Pipeline step 2a hands the divergence to the escalation
+  branch, which writes `pending_approval` (with `type: "escalation"`) and the single history
+  entry, instead of writing an untyped entry and a duplicate history line itself.
+- **Memory-IP fix requests.** The auto-claim of entries `created_by` DFT/STA/PD/SoC was
+  unreachable (none of them files one, and the pipeline routes fix requests to RTL only).
+  Memory IP now services a fix request only when its id is passed in the prompt.
+- **Locked, unique-temp writes everywhere.** The pipeline and 13 domain orchestrators wrote
+  through a fixed `design_state.tmp` with no lock. All now hold an exclusive lock across the
+  read-modify-write and rename a unique `design_state.<pid>.<uuid>.tmp`, as `memory/README.md`
+  requires, and per-stage history appends and gates use the same path.
+
+#### Tests
+
+- New contract tests: one stage name per checkpoint gate, conditional set and clear, the read
+  list, the shared `stale_reason` rule, the locked write protocol, `constraint_ref` never a
+  fix id, the single divergence write, and memory-IP's dispatched-only claim.
+### issue #154: the replay chain's refinement counter, resume and divergence paths
+
+#### Fixed
+
+- **A released or abandoned claim no longer uses up the cap.** `arch_refinement_iteration_count`
+  now counts refinements *serviced* in the current episode: it rises at `claim_refinement` and
+  falls back when the claim ends unserviced (an `arch_signoff` checkpoint, an abandoned or stale
+  claim). Before, with the default cap of 1, the documented "approve arch_signoff and re-invoke"
+  and "set the request back to open to retry" paths escalated `resource_limit` instead.
+- **The counter resets when the episode closes**: a converged chain, or a serviced refinement the
+  user replayed by hand (detected at the cap check). It stays up after `diverged` and
+  `superseded`, and the escalation now tells the user they may reset it to start a new problem.
+- **An interrupted chain resumes at `check_convergence`** when it stopped between the
+  requester's sign-off and the convergence check (null `current_domain`, or `constraint_closed`
+  still null), instead of being marked `halted` with a null `current_domain`.
+- **A requester that misses the chain's constraint is recorded `diverged`** even when it filed no
+  new request: `check_replay_domain` now routes it to `check_convergence` (new step 2) instead of
+  the generic halt, which re-ran it and failed the same way on every resume.
+
+#### Added
+
+- Examples `design_state.arch_refinement_checkpoint_released.json` and
+  `design_state.arch_refinement_replay_convergence_pending.json`, and contract tests for each
+  path.
+### issue #161: wrappers, MCP servers and analysis tools work outside a checkout
+
+Agents named wrappers by a repo-relative path, and the installers copied only `agents/`,
+`skills/` and `.claude-plugin/`, so an installed agent had no wrappers or MCP servers, the
+`chip-design-memory` server failed to start, and `qor_trends.py` was nowhere to be found.
+
+#### Fixed
+
+- **Runtime tree.** `memory_root.py --init`, which every installer runs, now also installs
+  `<data>/chip-design-agents/digital/runtime/` in the repository's layout: the wrappers and MCP
+  server scripts, the `mcp-*.json` configs (with `/absolute/path/to` filled in to point at the
+  tree), `memory_root.py`, `distill.py`, `tools/experience_search.py` and `tools/qor_trends.py`.
+  Each entry is replaced whole, so a file removed upstream does not linger.
+- **Plugin cache** gets the infrastructure plugin's `tools/` and `mcp/` (all three installers),
+  without `__pycache__`; the npm package ships `tools/experience_search.py` and
+  `tools/qor_trends.py`.
+- **Wrapper lookup** (new shared block "Wrapper and MCP Location", synced to the 13 agents that
+  use wrappers): checkout → plugin cache → runtime tree. A missing wrapper directory is reported
+  and falls back to direct execution; it is never `tool_missing`.
+- **`mcp-memory.py`** finds `experience_search.py` in the runtime tree when it runs from the
+  plugin cache, and exits with the paths it tried instead of a `FileNotFoundError`.
+- **MCP registration names the right file.** Agents, the infrastructure skill, every
+  `mcp-*.json` comment and `docs/Infrastructure_Setup_Flow.md` now say `.mcp.json` or
+  `claude mcp add`; Claude Code does not read MCP servers from `.claude/settings.json`.
+- **Execute bits.** Nine wrappers and the three MCP server scripts were committed without the
+  execute bit, and `mcp-adapter.py` runs a wrapper directly, so their MCP servers failed with
+  "permission denied" from a fresh clone. Fixed in git, and the installers and runtime install
+  set the bit regardless of the source.
+
+#### Added
+
+- **Installer end-to-end tests** (`tests/test_installers.py`): `install.sh --ide all` and
+  `node bin/install.mjs --ide all` against a temporary HOME, asserting every agent, skill,
+  wrapper, MCP server and config landed (executable, no bytecode), the runtime configs point at
+  files that exist, and `mcp-memory.py` answers `tools/list` from the plugin cache. Run in CI's
+  existing pytest job.
+- **docs/INSTALL.md** "Wrappers, MCP servers and analysis tools": the runtime tree, the one
+  command to install it after a marketplace install, and registering a server with
+  `claude mcp add-json`.
+
+### issue #162: installer, memory-tool and docs fixes
+
+#### Fixed
+
+- **Copilot lost the infrastructure skill.** All three installers named each
+  `.github/instructions/` file after the plugin, so the infrastructure plugin's two skills both
+  wrote `infrastructure.instructions.md` and only memory-keeper survived. A plugin with more
+  than one skill now gets one file per skill (`memory-keeper.instructions.md`); every other file
+  keeps its name.
+- **`meta` memory can be distilled.** `distill.py` (and through it `experience_search` and the
+  `chip-design-memory` MCP server) now accepts `meta`, which the pipeline-orchestrator writes
+  and the resolver's reminder counts; `distill.py meta --mark-distilled` clears the reminder.
+- **`distill.py` exit codes.** A usage error (such as an unknown domain) now exits 3, not
+  argparse's 2, which already meant "skipped, too few records".
+- **`distill.py` tolerates record drift.** Non-string `issues_encountered` items, a string
+  `fixes_applied`, list `notes`, non-object `key_metrics` and boolean metrics no longer crash it.
+- **MCP timeouts stop the tool.** `mcp-adapter.py` starts each wrapper in its own process
+  group and, on timeout, terminates the whole group, so the EDA tool the wrapper launched no
+  longer keeps running (and holding a licence). The call also no longer blocks until that tool
+  exits on its own.
+- **`memory_root.py --init` reports what it seeded** on a fresh root instead of
+  `(none — all present)`.
+- **Codex global target.** Codex reads `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`),
+  not `~/.codex/instructions.md`. The installers write there, and into the project `AGENTS.md`,
+  only between `digital-chip-design-agents` BEGIN/END markers, keeping the rest of the file.
+  Delete a `~/.codex/instructions.md` an earlier release wrote; Codex never read it.
+
+#### Docs
+
+- `docs/INSTALL.md` Option C now installs `chip-design-infrastructure` (required: it carries
+  the memory resolver) and `chip-design-meta` first (from #161).
+- `README.md` gives the central memory root instead of the repository's `memory/`.
+- `FUTURE_WORK.md` item 10 counts 12 `failure_class` values.
+
+#### Tests
+
+- `tests/test_installers.py` runs `install.sh`, `bin/install.mjs` and the Python embedded in
+  `install.ps1` against a temporary HOME for the Copilot and Codex targets.
+- New `distill.py`, `memory_root.py --init` and process-group timeout tests.
+### issue #156: agents and skills reference each other by plugin name
+
+#### Fixed
+
+- All 16 orchestrators preloaded their skill as `digital-chip-design-agents:<skill>` and all 16
+  skills told the model to spawn `digital-chip-design-agents:<agent>`. That is the marketplace
+  name; Claude Code namespaces plugin components by the plugin's `plugin.json` name
+  (`<plugin>:<name>`), and skips a `skills:` entry that does not resolve with only a debug-log
+  warning. The 32 references now use the plugin name (e.g. `chip-design-rtl:rtl-design`,
+  `chip-design-rtl:rtl-design-orchestrator`), as the pipeline-orchestrator already did.
+- `CONTRIBUTING.md`'s new-orchestrator template uses the plugin name and explains the rule.
+
+#### Added
+
+- `test_namespaced_references_resolve`: every `<namespace>:<name>` reference in agents, skills
+  and docs must use a plugin name and name a component that plugin ships.
+- `test_agent_preloads_its_own_plugins_skill`: each orchestrator preloads a skill of its own
+  plugin.
+
+### issue #152: a dedicated `tool_missing` failure class for a tool that is not there
+
+A tool that was not installed, not loaded, too old or unlicensed had no class of its own, so
+orchestrators borrowed `tool_error` (whose `regenerate` retries a stage that cannot start),
+`input_setup` (which means the tool ran on the wrong files) or `resource_limit` (which means a
+cap was hit). A `history[]` reader could not tell "repoint your filelist" from "install STA".
+
+#### Added
+
+- **`tool_missing` → `escalate`** in the shared Failure Classification table (synced to every
+  orchestrator), the pipeline-orchestration skill's authoritative map and decision table, every
+  agent's `failure_class` enum, and `docs/design_state.schema.json` (enum plus the
+  `failure_class → retry_strategy` rule, so any other pairing is rejected).
+- **Definition** against its neighbours (`tool_error`: ran and failed; `input_setup`: ran on the
+  wrong inputs; `resource_limit`: a cap or budget was spent), with the required `reason`
+  content: the tool, where it was looked for, the version or license required, and the fix. As
+  with `input_setup`, no Loop-Back Rules row overrides it and every gate the tool would have run
+  is NOT RUN.
+- **Examples**: `design_state.tool_missing.json` (a replay chain halted by the preflight before
+  any domain re-ran) and the negative `invalid/design_state.tool_missing_retry.json`.
+
+#### Changed
+
+- The pipeline-orchestrator escalates a child's `tool_missing` immediately in
+  `check_iteration_cap`, like `input_setup`, and `preflight_tools` (#150) reports a domain with no
+  usable tool as `tool_missing` instead of `input_setup`.
+- Infrastructure Loop-Back Rules: python3 missing or not loaded, a critical tool MISSING or
+  MISSING_LOAD_MODULE, and no Python meeting the cocotb floor now escalate as `tool_missing`
+  (was `resource_limit`). An unlisted module system (availability unknown) and a failing
+  simulator smoke test stay `resource_limit`.
+- Verification: a failed license checkout escalates as `tool_missing` (was `resource_limit`).
+- `docs/MASTER_INDEX.md`: `tool_error` no longer lists "license issue".
+
+`format_version` stays `"1.5"`: a reader that does not know the value falls through to "prefer
+`escalate`", which is its mapped action.
+
+### issue #150 (#135 Phase 2): an approved architecture refinement replays itself, and the pipeline checks that it closed the constraint
+
+Phase 1 stopped at a `refinement_replay` approval and left the user to re-run every
+invalidated domain by hand, and nothing checked whether the refinement fixed the constraint it
+was raised for or capped how often the architecture could be refined.
+
+#### Added
+
+- **Replay chain in the pipeline-orchestrator**: `start_replay → preflight_tools →
+  dispatch_replay_domain → check_replay_domain → check_convergence → replay_close`.
+  - **Gated start**: a replay runs only once the user approves it, with an
+    `approved_checkpoints[]` entry `{ "stage": "refinement_replay", "refinement_id": "<id>" }`
+    or by asking the pipeline-orchestrator to "approve refinement replay". An approval names the
+    refinement it approves, so an old approval never starts a new chain. Replaying by hand and
+    clearing `pending_approval` still works.
+  - **Tool preflight**: the infrastructure orchestrator's `tool_discovery`, report-only, for
+    every replay domain before any of them runs; a domain without a usable tool halts the chain
+    up front instead of after RTL, verification and synthesis were redone.
+  - **One domain at a time** in `replay_domains` order, each to full sign-off with its
+    `stale_reason` cleared. A `fix_request` opened during the chain goes through the existing
+    fix loop inside it.
+  - **Halt and resume**: a domain's checkpoint, a long PD/STA job it hands over, or an
+    escalation halts the chain (`halt_reason`); the next invocation resumes at
+    `current_domain`, never re-running a completed domain. A `running` chain idle for
+    `pipeline_config.replay_idle_minutes` (default 10) is treated as interrupted and resumed;
+    raise it for flows with a stage that runs longer than that without logging.
+  - **Convergence check** on the requester: constraint closed (`constraint_closed: true`);
+    the same `constraint_ref` failing again is divergence and escalates without another
+    architecture dispatch; a new request on a different constraint supersedes the chain.
+  - **Cap**: `arch_refinement_iteration_count`, incremented before each architecture dispatch
+    and reset when a chain converges, capped by `pipeline_config.max_arch_refinement_iterations`
+    (default 1); past the cap an open refinement escalates as `resource_limit`.
+- **RTL rework mode** (RTL orchestrator Behaviour Rule 12), entered with a `refinement_id`:
+  plans from the difference between the old and refined microarchitecture, records it in
+  `rtl.rework` (changed / added / removed / unchanged modules), re-implements only the changed
+  modules, re-runs every gate on the whole block with none skipped as unaffected, and escalates
+  `spec_gap` rather than reshaping an architecture it cannot implement.
+- **Schema**: top-level `refinement_replay` (`status` `running | halted | converged | diverged |
+  superseded`; a converged chain has no `current_domain` and `constraint_closed: true`, a
+  halted one a `halt_reason`, a diverged one `constraint_closed: false`),
+  `arch_refinement_iteration_count`, `pipeline_config.max_arch_refinement_iterations`,
+  `pipeline_config.replay_idle_minutes` (integer, at least 1),
+  `pending_approval.refinement_id`, and `refinement_id` required on a `refinement_replay`
+  approval. All optional, so `format_version` stays `"1.5"`.
+- **Examples**: `design_state.arch_refinement_replay_{halted,converged,diverged}.json`, and
+  negatives for a converged chain with a `current_domain`, a halted chain without a reason, an
+  unknown chain domain, and a replay approval without a `refinement_id`.
+- **Experience record and QoR**: `replay_domains_completed`, `replay_constraint_closed`,
+  `time_to_replay_converge`; outcomes `replay_halted | replay_converged | replay_diverged |
+  replay_superseded`; `replay_divergence_rate`.
+
+#### Changed
+
+- The shared Stale Sign-off section: the user approves the replay approval or clears it after
+  replaying by hand, and a new item 4 tells each domain how to behave as one step of a chain
+  (run to sign-off, explain any stop in the terminal `history[]` entry, never write the chain).
+- The pipeline-orchestrator's `maxTurns` rises from 40 to 80 for the chain's sequential
+  dispatches.
+
+### issue #135 Phase 1: the pipeline dispatches an architecture refinement and marks what it obsoletes as stale
+
+Before this, a refinement flagged by synthesis, PD or STA (#35) waited for the user to re-invoke
+architecture and then every downstream domain by hand, and the downstream sign-offs from the old
+architecture stayed `true`, where agents trusted them.
+
+#### Added
+
+- **Refinement branch in the pipeline-orchestrator**: `claim_refinement → dispatch_architecture →
+  invalidate_downstream → refinement_handoff`, entered when no `fix_request` is open (open ones
+  always go first, and the branch also follows a converged fix loop).
+  - **Claim**: `refinement_request.status = "claimed"` with `claimed_at`. A claim with activity
+    in the last 10 minutes (`claimed_at`, or a later per-stage `history[]` entry from the
+    architecture orchestrator, so a long refinement keeps its claim) blocks a second pipeline
+    run; a claim with no recent activity is marked `abandoned` and escalated, never
+    re-dispatched silently.
+  - **Dispatch**: the architecture orchestrator, blocking. Success is read from state (the
+    request archived in `refinement_history[]`), not from the child's report. An `arch_signoff`
+    checkpoint halt releases the claim; any other unclosed exit marks the request `abandoned`
+    and escalates with the request's `failure_class` and what to do next. Nothing is invalidated
+    then.
+  - **Invalidate**: for each of `rtl`, `verification_status`, `synthesis`, `dft`, `sta`, `pd`
+    that is present: `signoff=false` (and `sim_signoff`/`formal_signoff`), plus a
+    `stale_reason` naming the refinement. A narrow exception to the ownership rule; nothing
+    else is touched.
+  - **Hand off**: `pending_approval.type: "refinement_replay"` with the domains to re-run in a
+    fixed order, the new `selected_candidate`, `constraint_ref` and `measured`. No replay runs
+    unattended.
+- **Stale Sign-off** shared section in every domain orchestrator except meta and architecture: a
+  non-null `stale_reason` means not signed off and is never consumed as a signed-off input; a
+  domain clears its own `stale_reason` only in the write that signs it off again; a
+  `refinement_replay` approval is never overwritten or cleared by a domain.
+- **Schema** (additive, `format_version` stays `1.5`): `refinement_request.status` (`open |
+  claimed | serviced | abandoned`, absent = `open`) and `claimed_at` (required when claimed);
+  `refinement_history[].status: "serviced"`; `pending_approval.type: "refinement_replay"` with
+  its required fields; a `domainSignoff` definition for the six domain keys in which a
+  `stale_reason` forces `signoff` (and the verification flags) to `false`.
+- **Examples**: `design_state.arch_refinement_claimed.json`,
+  `design_state.arch_refinement_replay.json`; negative examples for a bad request status, a
+  claim without `claimed_at`, and a stale state still signed off.
+- **QoR / memory**: the meta experience record gains `key_metrics.arch_refinement_count`,
+  `time_to_refinement_close` and `invalidated_domains`, and the outcome
+  `refinement_handed_off`.
+
+#### Changed
+
+- The requesters' Architecture Refinement Request section writes `"status": "open"`, leaves a
+  claimed or abandoned request alone, and says the pipeline-orchestrator, not the requester,
+  handles re-entry.
+- The architecture orchestrator enters refinement mode for an `open`, `claimed` or status-less
+  request, refuses an `abandoned` one, never changes the status itself, and archives the request
+  with `status: "serviced"`.
+
+#### Not changed
+
+- #135 Phase 2: RTL rework mode, the automatic replay chain, the convergence check on
+  `constraint_ref`, `max_arch_refinement_iterations` and mid-chain checkpoints (done in #150,
+  above).
+
+### issue #136: the memory root resolves in a consumer project for every IDE, per-project memory is never orphaned silently, and memory-keeper is prompted
+
+#### Fixed
+
+- **The resolver is found in an installed copy, for every IDE.** All 16 orchestrators ran
+  `python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`, a path that exists only in a
+  checkout of this repository. In a consumer project the call failed, the output was discarded,
+  and agents guessed a path. The orchestrators' `## Memory` paragraph and the 14 domain skills'
+  Pre-run Context (all that Copilot, Gemini, Codex and OpenCode installs receive) now carry the
+  same lookup: the repo-relative path, then the newest `chip-design-infrastructure` copy in the
+  Claude Code plugin cache, then the copy the installers place in the data directory. It keeps
+  stderr, and says to STOP and report, naming the fix, when no resolver is found and
+  `$CHIP_DESIGN_MEMORY_ROOT` is unset, rather than guess.
+- **A per-project `memory/` from releases before 1.9 is no longer ignored silently.** When no
+  explicit root or `$CHIP_DESIGN_MEMORY_ROOT` is given and the working directory or git top level
+  holds a `memory/<domain>/experiences.jsonl` or `run_state.md` that is not the root in use,
+  `memory_root.py` prints a warning on stderr naming both paths and both fixes. The resolved root
+  is unchanged. Orchestrators repeat the warning in their report and experience record. A
+  `memory/` without orchestrator domains or runtime data (an SRAM macro directory, say) is not
+  mistaken for agent memory.
+
+#### Added
+
+- **The resolver is installed for every IDE.** `memory_root.py --init` copies the script to
+  `${XDG_DATA_HOME:-~/.local/share}/chip-design-agents/digital/bin/memory_root.py`
+  (Windows: `%LOCALAPPDATA%\chip-design-agents\digital\bin\`), a path that does not depend on
+  `$CHIP_DESIGN_MEMORY_ROOT`. `install.sh` now runs `--init` after every target, not only Claude
+  Code; `install.ps1` runs it for the first time; the npm installer already did.
+- **Memory-keeper reminder.** Nothing counted the "every 10 orchestrator sessions" rule. When it
+  prints the root, the resolver now lists on stderr each domain with 10 or more experience
+  records since its last distillation, and orchestrators relay that line.
+  `distill.py <domain> --mark-distilled`, a new last step of memory-keeper, records the point in
+  `<MEM>/<domain>/.distill_state.json`. A domain never distilled counts from zero.
+- **`memory_root.py --merge-from PATH`** merges another memory root into the resolved one:
+  experience records whose `run_id` is missing are appended (the destination wins on a clash,
+  malformed source lines are skipped and counted), `run_state.md` and `knowledge.md` are copied
+  only where absent, and nothing is overwritten or deleted. A malformed destination file stops
+  the merge. `memory/README.md` gains "Upgrading from a per-project `memory/`".
+- Tests: `tests/test_memory_root.py` (detection, warning, merge, installed copy, reminder), and
+  contract tests that pin the orchestrators' and skills' lookup together, run it against a fake
+  plugin cache and against an `--init`-installed copy, and check every installer runs `--init`.
+
+#### Not changed
+
+- Resolution order. The central root still wins over a project `memory/` unless
+  `$CHIP_DESIGN_MEMORY_ROOT` says otherwise; preferring the project tree automatically would
+  move other users' memory without notice.
+- Issue #136's defects 3 and 4 (record on every invocation, superseding records) were fixed by
+  #138.
+- Plugin versions; bump them at release.
+
 ### Commercial RTL→GDS: measured Tool Notes from a Sky130 three-flow comparison
 
 The outlines from the scaffolding entry below are replaced by commands and failure modes measured

@@ -7,6 +7,10 @@ so a defect in the template becomes a defect in every run's output.
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
+import sys
 import re
 from pathlib import Path
 
@@ -132,7 +136,8 @@ PIPELINE_SKILL = (
 
 FAILURE_CLASSES = frozenset({
     "none", "functional", "timing", "power_area", "coverage_gap",
-    "connectivity", "drc_lvs", "tool_error", "input_setup", "spec_gap", "resource_limit",
+    "connectivity", "drc_lvs", "tool_error", "input_setup", "tool_missing", "spec_gap",
+    "resource_limit",
 })
 MAPPING_ROW = re.compile(r"^\|\s*`(\w+)`\s*\|\s*`(\w+)`\s*\|", re.M)
 MAPPING_HEADING = "Failure Classification & Retry Strategy"
@@ -881,7 +886,7 @@ def test_no_loop_back_row_overrides_input_setup():
     overridden by a mapped `escalate`. Left unqualified, that sentence sends
     `input_setup` straight back down the row it was created to bypass."""
     flat = _flat(_read(SHARED_SECTIONS))
-    assert "no Loop-Back Rules row overrides it" in flat
+    assert "`input_setup` and `tool_missing` are the classes that do the same: no Loop-Back Rules row overrides them" in flat
     assert "the tool ran correctly on the wrong inputs" in flat
 
 
@@ -1379,6 +1384,7 @@ REFINEMENT_REQUESTERS = {
     "sta": REPO_ROOT / "plugins" / "sta" / "agents" / "sta-orchestrator.md",
 }
 REFINEMENT_HEADING = "## Architecture Refinement Request"
+PIPELINE_AGENT = REPO_ROOT / "plugins" / "meta" / "agents" / "pipeline-orchestrator.md"
 
 
 def test_architecture_persists_candidates_and_resumes_from_them():
@@ -1403,9 +1409,20 @@ def test_architecture_persists_candidates_and_resumes_from_them():
     read = text.split("## Design State", 1)[1].split("### Write", 1)[0]
     assert "`architecture`" in read, "the session-start read does not extract architecture"
 
-    merge = JSON_FENCE.findall(text.split("Domain fields to merge:", 1)[1])[0]
-    for field in ('"candidates"', '"rejection_reason"', '"refinement_request"', '"refinement_history"'):
+    after_merge = text.split("Domain fields to merge:", 1)[1]
+    merge = JSON_FENCE.findall(after_merge)[0]
+    for field in ('"candidates"', '"rejection_reason"'):
         assert field in merge, f"design_state merge block lacks {field}"
+    # #155: the template must not reset another domain's open request on every write.
+    for field in ('"refinement_needed"', '"refinement_request"', '"refinement_history"'):
+        assert field not in merge, (
+            f"merge template writes {field}; only Behaviour Rule 10's closing path may change it"
+        )
+    note = after_merge.split("History entry to append", 1)[0]
+    assert "carry them over unchanged" in note, "the write does not say to preserve the refinement keys"
+    assert "never replace a value already in the file" in note, (
+        "the constraints template's nulls can wipe values the user supplied"
+    )
 
     record = JSON_FENCE.findall(text.split("### Write (session end)", 1)[1])[0]
     for field in ("candidates_evaluated", "winning_candidate_profile", "refinement_of"):
@@ -1425,15 +1442,20 @@ def test_downstream_refinement_request_is_narrow(domain):
     for field in ("`candidates[]`", "`selected_candidate`", "`signoff`"):
         assert field in forbid, f"{domain} section does not forbid touching {field}"
     assert "Do not overwrite an open request" in section
-    assert "nothing dispatches it" in section, "the section implies automatic re-entry"
+    # Re-entry belongs to the pipeline-orchestrator (#135), never to the requester.
+    flat_section = " ".join(section.split())
+    assert "Re-entry is not yours" in flat_section, "the requester is told to re-run architecture"
+    assert "the pipeline-orchestrator" in flat_section and "dispatches the architecture orchestrator" in flat_section
+    assert '"status": "open"' in section, "a new request must be written as open"
 
     read = text.split("## Design State", 1)[1].split("### Write", 1)[0]
     assert "`architecture`" in read, f"{domain} never reads architecture.selected_candidate"
 
 
 def test_only_designated_domains_request_refinement():
-    """Any other domain writing refinement_needed would be an unreviewed cross-domain write."""
-    allowed = {ARCH_AGENT, *REFINEMENT_REQUESTERS.values()}
+    """Any other domain writing refinement_needed would be an unreviewed cross-domain write.
+    The pipeline-orchestrator reads the flag (#135) but writes only the request's status."""
+    allowed = {ARCH_AGENT, PIPELINE_AGENT, *REFINEMENT_REQUESTERS.values()}
     offenders = [
         _rel(path) for path in AGENT_FILES
         if path not in allowed and "refinement_needed" in _read(path)
@@ -1496,7 +1518,7 @@ def test_verification_port_mode_is_a_defined_stage():
 def test_verification_report_only_coverage_suppresses_loop_backs():
     agent = _flat(_read(VERIF_AGENT))
     assert "report_only" in agent
-    assert "the two `coverage_analysis` loop-backs" in agent
+    assert "none of the `coverage_analysis` loop-backs" in agent
     cov = _flat(_stage_sections(_read(VERIF_SKILL))["coverage_analysis"])
     for clause in ("Report-only mode", "-cm_name", "-covtest", "overwrite silently",
                    "wrap-urg.sh", "wrap-imc.sh", "verilator_coverage",
@@ -1875,6 +1897,1150 @@ def test_knowledge_seeds_carry_the_measured_commercial_corrections():
     assert "SVF" in formal and "anchor" in formal
     infra = _read(REPO_ROOT / "memory" / "infrastructure" / "knowledge.md")
     assert "flock" in infra
+
+
+# ── issue #136: the resolver path must work in a consumer project ────────────
+
+ORCHESTRATORS = [p for p in AGENT_FILES if p.name.endswith("-orchestrator.md")]
+MEMORY_ROOT_PARA = re.compile(r"\*\*Memory root \(`<MEM>`\)\.\*\*.*?section\.\n", re.DOTALL)
+
+
+def _memory_root_paragraph(path: Path) -> str:
+    match = MEMORY_ROOT_PARA.search(_read(path))
+    assert match, f"{_rel(path)} has no Memory root paragraph"
+    return match.group(0)
+
+
+def test_memory_root_paragraph_is_identical_in_every_orchestrator():
+    """The paragraph is not a synced shared block, so pin the copies together here."""
+    assert len(ORCHESTRATORS) == 16
+    paragraphs = {_rel(p): _memory_root_paragraph(p) for p in ORCHESTRATORS}
+    assert len(set(paragraphs.values())) == 1, sorted(paragraphs)
+
+
+def test_memory_root_paragraph_finds_the_installed_resolver_and_never_guesses():
+    """#136: `python3 plugins/infrastructure/...` does not exist in a consumer project; agents
+    got an empty path and guessed the XDG default, orphaning the project's memory."""
+    flat = _flat(_memory_root_paragraph(ORCHESTRATORS[0]))
+    for clause in (
+        "plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py",
+        "chip-design-agents/digital/bin/memory_root.py",
+        "Do not discard stderr",
+        "domains due for the memory-keeper skill",
+        "STOP and report that the memory root could not be resolved",
+        "Never guess a path",
+        "Repeat what it prints there in your report",
+    ):
+        assert clause in flat, clause
+    assert "2>/dev/null | tail -1" not in flat
+
+
+def _resolver_snippet() -> str:
+    para = _memory_root_paragraph(ORCHESTRATORS[0])
+    return re.search(r"```bash\n(.*?)```", para, re.DOTALL).group(1)
+
+
+def _snippet_env(tmp_path: Path, config: Path) -> dict[str, str]:
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(config),
+           "XDG_DATA_HOME": str(tmp_path / "xdg")}
+    for name in ("CHIP_DESIGN_MEMORY_ROOT", "LOCALAPPDATA"):
+        env.pop(name, None)
+    return env
+
+
+def _install_fake_cache(config: Path, version: str) -> Path:
+    dest = (config / "plugins/cache/digital-chip-design-agents/chip-design-infrastructure"
+            / version / "skills/memory-keeper")
+    dest.mkdir(parents=True)
+    src = REPO_ROOT / "plugins/infrastructure/skills/memory-keeper/memory_root.py"
+    text = src.read_text(encoding="utf-8")
+    # Tag each copy so the test can tell which version ran.
+    (dest / "memory_root.py").write_text(
+        text.replace('FLAVOR = "digital"', f'FLAVOR = "digital-{version}"'), encoding="utf-8")
+    return dest
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or shutil.which("sort") is None,
+                    reason="needs bash and sort")
+def test_memory_root_snippet_resolves_from_the_plugin_cache(tmp_path):
+    config, project = tmp_path / "claude", tmp_path / "project"
+    project.mkdir()
+    for version in ("1.4.0", "1.10.0", "1.9.2"):
+        _install_fake_cache(config, version)
+    env = _snippet_env(tmp_path, config)
+    proc = subprocess.run(["bash", "-c", _resolver_snippet()], cwd=project, env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    # The highest version wins (version sort, not lexical: 1.10.0 > 1.9.2).
+    assert proc.stdout.strip() == str(tmp_path / "xdg/chip-design-agents/digital-1.10.0/memory")
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_memory_root_snippet_fails_without_a_resolver(tmp_path):
+    env = _snippet_env(tmp_path, tmp_path / "empty")
+    proc = subprocess.run(["bash", "-c", _resolver_snippet()], cwd=tmp_path, env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode != 0
+    assert proc.stdout == ""
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_memory_root_snippet_finds_the_copy_installed_for_any_ide(tmp_path):
+    """Copilot/Gemini/Codex/OpenCode installs have no plugin cache; `--init` installs the
+    resolver in the data directory and the snippet must find it there."""
+    env = _snippet_env(tmp_path, tmp_path / "no-claude")
+    resolver = REPO_ROOT / "plugins/infrastructure/skills/memory-keeper/memory_root.py"
+    subprocess.run([sys.executable, str(resolver), "--init"], cwd=tmp_path, env=env,
+                   check=True, capture_output=True)
+    project = tmp_path / "project"
+    project.mkdir()
+    proc = subprocess.run(["bash", "-c", _resolver_snippet()], cwd=project, env=env,
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == str(tmp_path / "xdg/chip-design-agents/digital/memory")
+
+
+DOMAIN_SKILLS_WITH_MEM = [p for p in SKILL_FILES if "## Pre-run Context" in _read(p)]
+
+
+def test_domain_skills_carry_the_same_resolver_lookup_as_the_orchestrators():
+    """Non-Claude installs inline only the skills, so each must carry the lookup itself."""
+    assert len(DOMAIN_SKILLS_WITH_MEM) == 14
+    snippet = _resolver_snippet()
+    rules = _flat(_memory_root_paragraph(ORCHESTRATORS[0]))
+    rules = rules[rules.index("`<MEM>` is the single line on stdout"):rules.index(" See the")]
+    for path in DOMAIN_SKILLS_WITH_MEM:
+        text = _read(path)
+        assert f"```bash\n{snippet}```" in text, _rel(path)
+        assert rules in _flat(text), _rel(path)
+
+
+def test_skills_do_not_name_the_repo_relative_resolver_as_the_way_to_resolve():
+    for path in SKILL_FILES:
+        if path.parent.name == "memory-keeper":
+            continue
+        assert "python3 plugins/infrastructure/skills/memory-keeper/memory_root.py" \
+            not in _read(path), _rel(path)
+
+
+def test_every_installer_runs_the_resolver_init_for_every_target():
+    """The resolver copy must exist for non-Claude IDEs too, so --init cannot live
+    inside the Claude-only block."""
+    sh = _read(REPO_ROOT / "install.sh")
+    assert sh.rindex("memory_root.py\" --init") > sh.rindex("fi  # end Codex block")
+    ps1 = _read(REPO_ROOT / "install.ps1")
+    assert "memory_root.py\") --init" in ps1
+    assert ps1.rindex("--init") > ps1.rindex('$Sel.ContainsKey("codex")')
+    mjs = _read(REPO_ROOT / "bin" / "install.mjs")
+    assert '[resolver, "--init"]' in mjs
+
+
+# ── issue #135 Phase 1: the pipeline dispatches architecture refinement ──────
+
+EXAMPLES = REPO_ROOT / "plugins" / "meta" / "skills" / "pipeline-orchestration" / "examples"
+INVALIDATED_KEYS = ("rtl", "verification_status", "synthesis", "dft", "sta", "pd")
+
+
+def _pipeline_stage(name: str) -> str:
+    text = _read(PIPELINE_AGENT)
+    return text.split(f"### {name}\n", 1)[1].split("\n### ", 1)[0].split("\n## ", 1)[0]
+
+
+def test_pipeline_has_a_refinement_branch_after_the_fix_loop():
+    text = _read(PIPELINE_AGENT)
+    stages = text.split("## Stage Sequence", 1)[1].split("## Stage Descriptions", 1)[0]
+    assert ("detect_open_fix_requests → claim_refinement → dispatch_architecture → "
+            "invalidate_downstream → refinement_handoff") in stages
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "Open `fix_requests[]` are serviced first" in detect
+    assert "absent means `open`" in detect
+    assert "within the last 10 minutes" in detect
+    # A long architecture run must not lose its claim to a second pipeline invocation.
+    assert "newest `history[]` entry from `architecture-orchestrator`" in detect
+    # An old unclosed claim is never silently re-dispatched.
+    assert "Do not re-dispatch" in detect and "abandoned" in detect
+
+
+def test_pipeline_claims_before_dispatching_architecture():
+    claim = _flat(_pipeline_stage("claim_refinement"))
+    assert '`architecture.refinement_request.status = "claimed"`' in claim
+    assert "claimed_at" in claim and "Touch no other `architecture` key" in claim
+    dispatch = _flat(_pipeline_stage("dispatch_architecture"))
+    assert "chip-design-architecture:architecture-orchestrator" in dispatch
+    assert "Block until it finishes" in dispatch
+    # Success is read from state, not trusted from the child's report.
+    assert "refinement_history[]" in dispatch and "serviced_by_run" in dispatch
+    assert '`refinement_request.status = "abandoned"`' in dispatch
+    assert 'Release the claim' in dispatch and '`refinement_request.status = "open"`' in dispatch
+
+
+def test_pipeline_invalidates_every_downstream_signoff_and_nothing_else():
+    inv = _flat(_pipeline_stage("invalidate_downstream"))
+    for key in INVALIDATED_KEYS:
+        assert f"`{key}`" in inv, key
+    for field in ("`signoff` to `false`", "`sim_signoff`", "`formal_signoff`", "`stale_reason`"):
+        assert field in inv, field
+    assert "Touch no other key" in inv and "never touch `architecture`" in inv
+    assert "An absent key means that domain never ran" in inv
+
+
+def test_pipeline_hands_the_replay_to_the_user():
+    handoff = _pipeline_stage("refinement_handoff")
+    assert "No replay runs unattended" in handoff
+    block = json.loads(JSON_FENCE.findall(handoff)[0])
+    assert block["type"] == "refinement_replay" and block["requires_user"] is True
+    for key in ("replay_domains", "selected_candidate", "constraint_ref", "measured"):
+        assert key in block, key
+    flat = _flat(handoff)
+    assert ("`rtl-design` (`rtl`), `verification`" in flat
+            and "`synthesis`, `dft`, `sta`, `pd`" in flat), "replay order is not fixed"
+    assert "Always include the domain that requested the refinement" in flat
+    assert 'decision: "await_approval"' in flat
+
+
+def test_pipeline_ownership_exception_is_narrow():
+    rule = _flat(_read(PIPELINE_AGENT).split("4. Never modify", 1)[1].split("\n5. ", 1)[0])
+    assert "`architecture.refinement_request.status` and `claimed_at`" in rule
+    assert "nothing else under `architecture` or another domain's key" in rule
+
+
+def test_pipeline_detects_the_refinement_replay_approval():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert '`type: "refinement_replay"`' in detect
+    skill = _flat(_read(PIPELINE_SKILL))
+    assert '`type: "refinement_replay"`' in skill
+    assert "### Architecture refinement dispatch (#135 Phase 1)" in _read(PIPELINE_SKILL)
+    assert "does not yet dispatch the architecture orchestrator" not in skill
+
+
+def test_architecture_honours_the_request_status():
+    rule = _flat(_read(ARCH_AGENT))
+    assert "whose `status` is `open`, `claimed` or absent" in rule
+    assert "Do not refine an `abandoned` request" in rule
+    assert '"status": "serviced"' in rule
+    assert "Never change `status` or `claimed_at` yourself" in rule
+
+
+STALE_TARGETS = [p for p in AGENT_FILES if p.name.endswith("-orchestrator.md")
+                 and p.parent.parent.name not in ("meta", "architecture")]
+
+
+@pytest.mark.parametrize("path", STALE_TARGETS, ids=_rel)
+def test_orchestrators_treat_a_stale_signoff_as_not_signed_off(path):
+    text = _read(path)
+    assert text.count("## Stale Sign-off") == 1, _rel(path)
+    section = _flat(text.split("## Stale Sign-off", 1)[1].split("\n## ", 1)[0])
+    assert "A non-null `stale_reason` means *not signed off*" in section
+    assert "Never consume it as a signed-off input" in section
+    assert "in the same atomic write that sets your `signoff` to `true`, and only then" in section
+    assert "never overwrite or clear it" in section
+
+
+def test_meta_experience_record_carries_refinement_metrics():
+    record = JSON_FENCE.findall(_read(PIPELINE_AGENT).split("### Write (session end)", 1)[1])[0]
+    for key in ("arch_refinement_count", "time_to_refinement_close", "invalidated_domains"):
+        assert key in record, key
+    assert "refinement_handed_off" in record
+
+
+def _validator():
+    jsonschema = pytest.importorskip("jsonschema")
+    return jsonschema.Draft202012Validator(json.loads(_read(SCHEMA)))
+
+
+@pytest.mark.parametrize("name", [
+    "design_state.arch_refinement.json",
+    "design_state.arch_refinement_claimed.json",
+    "design_state.arch_refinement_replay.json",
+])
+def test_refinement_examples_validate(name):
+    errors = list(_validator().iter_errors(json.loads(_read(EXAMPLES / name))))
+    assert not errors, [e.message for e in errors]
+
+
+@pytest.mark.parametrize("name,needle", [
+    ("design_state.bad_refinement_status.json", "pending"),
+    ("design_state.claimed_refinement_without_claimed_at.json", "claimed_at"),
+    ("design_state.stale_signoff_true.json", "False was expected"),
+])
+def test_refinement_negative_examples_fail_for_the_stated_reason(name, needle):
+    errors = list(_validator().iter_errors(json.loads(_read(EXAMPLES / "invalid" / name))))
+    assert errors, f"{name} validated clean"
+    def messages(errs):
+        for e in errs:
+            yield e.message
+            yield from messages(e.context)  # oneOf/anyOf branches hold the precise reason
+    text = " ".join(messages(errors))
+    assert needle in text, f"{name} was rejected for another reason: {text[:300]}"
+
+
+def test_replay_example_matches_the_handoff_contract():
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay.json"))
+    pa = state["pending_approval"]
+    assert pa["type"] == "refinement_replay"
+    invalidated = [k for k in INVALIDATED_KEYS if k in state]
+    assert all(state[k]["signoff"] is False and state[k]["stale_reason"] for k in invalidated)
+    assert state["architecture"]["refinement_history"][-1]["status"] == "serviced"
+    assert state["architecture"]["refinement_needed"] is False
+
+
+# ── issue #150 (#135 Phase 2): the approved refinement replay chain ─────────
+
+RTL_AGENT = REPO_ROOT / "plugins" / "rtl-design" / "agents" / "rtl-design-orchestrator.md"
+REPLAY_EXAMPLES = (
+    "design_state.arch_refinement_replay_halted.json",
+    "design_state.arch_refinement_replay_converged.json",
+    "design_state.arch_refinement_replay_diverged.json",
+)
+REPLAY_STAGES = ("start_replay", "preflight_tools", "dispatch_replay_domain",
+                 "check_replay_domain", "check_convergence", "replay_close")
+
+
+def _chain_problems(state: dict) -> list[str]:
+    """Cross-field invariants of a replay chain that JSON Schema cannot express."""
+    chain = state.get("refinement_replay")
+    if not chain:
+        return []
+    problems = []
+    domains, done = chain["replay_domains"], chain["completed_domains"]
+    if done != domains[:len(done)]:
+        problems.append("completed_domains is not a prefix of replay_domains")
+    expected = domains[len(done)] if len(done) < len(domains) else None
+    if chain["current_domain"] != expected:
+        problems.append(f"current_domain {chain['current_domain']!r} is not {expected!r}")
+    cap = state.get("pipeline_config", {}).get("max_arch_refinement_iterations", 1)
+    count = state.get("arch_refinement_iteration_count") or 0
+    if count > cap:
+        problems.append(f"arch_refinement_iteration_count {count} exceeds the cap {cap}")
+    if chain["status"] == "converged" and count != 0:
+        problems.append("a converged chain did not reset arch_refinement_iteration_count")
+    serviced = [e["requested_at"] for e in state["architecture"].get("refinement_history", [])
+                if e.get("status") == "serviced"]
+    if chain["refinement_id"] not in serviced:
+        problems.append("refinement_id names no serviced refinement")
+    approvals = [a for a in state.get("approved_checkpoints", [])
+                 if a.get("stage") == "refinement_replay"]
+    if chain["refinement_id"] not in [a.get("refinement_id") for a in approvals]:
+        problems.append("no refinement_replay approval names this refinement_id")
+    for domain in done:
+        key = {"rtl-design": "rtl", "verification": "verification_status",
+               "formal": "verification_status"}.get(domain, domain)
+        if state.get(key, {}).get("stale_reason"):
+            problems.append(f"completed domain {domain} still carries a stale_reason")
+    return problems
+
+
+def test_pipeline_has_a_replay_chain():
+    text = _read(PIPELINE_AGENT)
+    assert ("detect_open_fix_requests → start_replay → preflight_tools → dispatch_replay_domain"
+            " → check_replay_domain → check_convergence → replay_close") in text
+    for stage in REPLAY_STAGES:
+        assert f"\n### {stage}\n" in text, stage
+    # The fix loop's stage sequence stays the first line (it is what _stage_sequence reads).
+    assert _stage_sequence(text)[-1] == "signoff_or_escalate"
+
+
+def test_replay_starts_only_on_an_approval_naming_the_refinement():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert '`stage: "refinement_replay"` and that `refinement_id`' in detect
+    assert "An entry naming another refinement id approves nothing" in detect
+    assert "Never treat silence, a cleared `pending_approval`" in detect
+    start = _flat(_pipeline_stage("start_replay"))
+    assert "Entered only with the approval" in start
+    assert "Set `pending_approval` to null" in start
+    block = json.loads(JSON_FENCE.findall(_pipeline_stage("start_replay"))[0])
+    assert block["status"] == "running" and block["completed_domains"] == []
+
+
+def test_replay_runs_one_domain_at_a_time_and_resumes():
+    dispatch = _pipeline_stage("dispatch_replay_domain")
+    for agent in ("chip-design-rtl:rtl-design-orchestrator",
+                  "chip-design-verification:verification-orchestrator",
+                  "chip-design-formal:formal-orchestrator",
+                  "chip-design-synthesis:synthesis-orchestrator",
+                  "chip-design-dft:dft-orchestrator",
+                  "chip-design-sta:sta-orchestrator",
+                  "chip-design-pd:physical-design-orchestrator"):
+        assert f"`{agent}`" in dispatch, agent
+    flat = _flat(dispatch)
+    assert "`refinement_id: <refinement_id>`" in flat, "RTL is not put in rework mode"
+    assert "Do not wait on that job yourself or poll it in a loop" in flat
+    check = _flat(_pipeline_stage("check_replay_domain"))
+    for halt in ("**A checkpoint**", "**A job handed over**", "**Anything else**"):
+        assert halt in check, halt
+    assert '`status: "halted"`' in check
+    assert "run the fix loop" in check
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "resume at `dispatch_replay_domain` for `current_domain`" in detect
+    assert "never re-dispatch a domain in `completed_domains`" in _flat(_read(PIPELINE_AGENT))
+    assert "Never run two replay domains in parallel" in _flat(_read(PIPELINE_AGENT))
+
+
+def test_replay_preflights_tools_before_any_domain_runs():
+    pre = _flat(_pipeline_stage("preflight_tools"))
+    assert "chip-design-infrastructure:infrastructure-orchestrator" in pre
+    assert "report-only `tool_discovery`" in pre and "it installs nothing" in pre
+    assert "start nothing" in pre
+
+
+def test_convergence_check_escalates_divergence_without_another_refinement():
+    conv = _flat(_pipeline_stage("check_convergence"))
+    assert "**Closed**" in conv and "`constraint_closed: true`" in conv
+    assert "**Diverged**" in conv and "Do not claim the new request, whatever the cap allows" in conv
+    assert "**Superseded**" in conv
+    close = _flat(_pipeline_stage("replay_close"))
+    assert "reset `arch_refinement_iteration_count` to 0" in close
+
+
+def test_architecture_refinements_are_capped():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "`pipeline_config.max_arch_refinement_iterations` (default 1)" in detect
+    assert "`failure_class: \"resource_limit\"`" in detect
+    claim = _flat(_pipeline_stage("claim_refinement"))
+    assert "increment `arch_refinement_iteration_count`" in claim
+    assert "before the dispatch, never after" in claim
+    rule4 = _flat(_read(PIPELINE_AGENT).split("4. Never modify", 1)[1].split("\n5. ", 1)[0])
+    assert "You own `arch_refinement_iteration_count` and `refinement_replay`" in rule4
+    assert "Never set a domain's `signoff` to `true` or clear its `stale_reason`" in rule4
+
+
+def test_only_the_pipeline_writes_the_replay_chain():
+    """Domain orchestrators read refinement_replay (Stale Sign-off item 4) but never write it."""
+    for path in AGENT_FILES:
+        if path == PIPELINE_AGENT:
+            continue
+        text = _flat(_read(path))
+        if "refinement_replay`" in text and "arch_refinement_iteration_count" in text:
+            assert "Never write `refinement_replay` or `arch_refinement_iteration_count`" in text, _rel(path)
+
+
+@pytest.mark.parametrize("path", STALE_TARGETS, ids=_rel)
+def test_domains_know_how_to_act_inside_a_replay_chain(path):
+    section = _flat(_read(path).split("## Stale Sign-off", 1)[1].split("\n## ", 1)[0])
+    assert "**Inside a replay chain.**" in section
+    assert "Run your full flow to sign-off" in section
+    assert "Never write `refinement_replay` or `arch_refinement_iteration_count`" in section
+
+
+def test_rtl_has_a_rework_mode():
+    text = _read(RTL_AGENT)
+    rule = _flat(text.split("12. Rework mode (#150):", 1)[1].split("\n<!--", 1)[0])
+    assert "the prompt passes a `refinement_id`" in rule
+    assert "its `status` is not `serviced`, edit nothing and escalate `spec_gap`" in rule
+    assert "**Plan from the difference, not from scratch**" in rule
+    assert "Record the plan in `rtl.rework`" in rule
+    assert "no gate may be judged unaffected and skipped" in rule
+    assert "never raise a refinement request yourself" in rule
+    assert "`rtl.stale_reason: null` in the same atomic write" in rule
+    assert "Do not claim, close or edit any `fix_requests[]` entry in rework mode" in rule
+    fields = JSON_FENCE.findall(text.split("Domain fields to merge:", 1)[1])[0]
+    for key in ('"rework"', '"modules_changed"', '"modules_added"', '"modules_removed"',
+                '"modules_unchanged"'):
+        assert key in fields, key
+    assert "module_planning FAIL in rework mode" in text
+
+
+def test_meta_experience_record_carries_replay_metrics():
+    record = JSON_FENCE.findall(_read(PIPELINE_AGENT).split("### Write (session end)", 1)[1])[0]
+    for key in ("replay_domains_completed", "replay_constraint_closed", "time_to_replay_converge",
+                "replay_halted", "replay_converged", "replay_diverged", "replay_superseded"):
+        assert key in record, key
+
+
+@pytest.mark.parametrize("name", REPLAY_EXAMPLES)
+def test_replay_chain_examples_validate_and_hold_their_invariants(name):
+    state = json.loads(_read(EXAMPLES / name))
+    errors = list(_validator().iter_errors(state))
+    assert not errors, [e.message for e in errors]
+    assert _chain_problems(state) == []
+
+
+@pytest.mark.parametrize("mutate,needle", [
+    (lambda s: s["refinement_replay"].update(completed_domains=["verification"]), "prefix"),
+    (lambda s: s["refinement_replay"].update(current_domain="synthesis"), "current_domain"),
+    (lambda s: s.update(arch_refinement_iteration_count=2), "exceeds the cap"),
+    (lambda s: s["refinement_replay"].update(refinement_id="2026-01-01T00:00:00Z"), "serviced"),
+    (lambda s: s.update(approved_checkpoints=[]), "approval"),
+    (lambda s: s["rtl"].update(stale_reason="old"), "stale_reason"),
+])
+def test_replay_chain_invariants_catch_a_broken_state(mutate, needle):
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay_halted.json"))
+    mutate(state)
+    assert any(needle in p for p in _chain_problems(state)), _chain_problems(state)
+
+
+def test_converged_chain_resets_the_counter():
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay_converged.json"))
+    state["arch_refinement_iteration_count"] = 1
+    assert any("reset" in p for p in _chain_problems(state))
+
+
+@pytest.mark.parametrize("name,needle", [
+    ("design_state.replay_converged_with_current_domain.json", "'synthesis' is not of type 'null'"),
+    ("design_state.replay_approval_without_refinement_id.json", "refinement_id"),
+    ("design_state.replay_halted_without_reason.json", "is not of type 'string'"),
+    ("design_state.replay_bad_domain.json", "layout"),
+    ("design_state.replay_idle_minutes_zero.json", "less than the minimum of 1"),
+])
+def test_replay_negative_examples_fail_for_the_stated_reason(name, needle):
+    errors = list(_validator().iter_errors(json.loads(_read(EXAMPLES / "invalid" / name))))
+    assert errors, f"{name} validated clean"
+    def messages(errs):
+        for e in errs:
+            yield e.message
+            yield from messages(e.context)
+    text = " ".join(messages(errors))
+    assert needle in text, f"{name} was rejected for another reason: {text[:300]}"
+
+
+def test_handoff_names_the_refinement_id():
+    block = json.loads(JSON_FENCE.findall(_pipeline_stage("refinement_handoff"))[0])
+    assert "refinement_id" in block
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay.json"))
+    assert (state["pending_approval"]["refinement_id"]
+            == state["architecture"]["refinement_history"][-1]["requested_at"])
+
+
+def test_replay_chain_is_documented():
+    skill = _read(PIPELINE_SKILL)
+    assert "### Architecture refinement replay chain (#150)" in skill
+    assert "Architecture refinement **replay** (#135 Phase 2)" not in skill
+    for doc in (MEMORY_README, REPO_ROOT / "FUTURE_WORK.md", REPO_ROOT / "CHANGELOG.md"):
+        assert "#150" in _read(doc), _rel(doc)
+
+
+def test_replay_idle_window_is_configurable():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "`pipeline_config.replay_idle_minutes` (default 10 when absent)" in detect
+    chain_part = detect.split("check the replay chain", 1)[1].split("check the architecture refinement flag", 1)[0]
+    assert "10 minutes" not in chain_part, "the chain guard still hard-codes 10 minutes"
+    schema = json.loads(_read(SCHEMA))
+    idle = schema["properties"]["pipeline_config"]["properties"]["replay_idle_minutes"]
+    assert idle["type"] == "integer" and idle["minimum"] == 1
+    assert "`pipeline_config.replay_idle_minutes` (default 10)" in _flat(_read(PIPELINE_SKILL))
+
+
+# ── issue #152: a dedicated failure class for a missing or unusable tool ────
+
+INFRA_ORCH = REPO_ROOT / "plugins" / "infrastructure" / "agents" / "infrastructure-orchestrator.md"
+VERIF_ORCH = REPO_ROOT / "plugins" / "verification" / "agents" / "verification-orchestrator.md"
+
+
+def test_tool_missing_always_escalates():
+    """A tool that is not there cannot be retried into existence: every copy of the
+    map sends it to escalate, and the schema rejects any other pairing."""
+    assert _retry_mapping(PIPELINE_SKILL)["tool_missing"] == "escalate"
+    assert _retry_mapping(SHARED_SECTIONS)["tool_missing"] == "escalate"
+    schema = json.loads(_read(SCHEMA))
+    assert "tool_missing" in schema["$defs"]["historyFailureClass"]["enum"]
+    rows = {
+        rule["if"]["properties"]["failure_class"]["const"]:
+            rule["then"]["properties"]["retry_strategy"]["const"]
+        for rule in schema["$defs"]["historyEntry"]["allOf"]
+    }
+    assert rows["tool_missing"] == "escalate"
+    decision_table = _read(PIPELINE_SKILL).split(
+        "### Programmatic branching on standardized history[] fields", 1)[1]
+    row = next((line for line in decision_table.splitlines() if "`tool_missing`" in line), "")
+    assert "never re-dispatch" in row and "never open a `fix_request`" in row, row
+
+
+def test_tool_missing_is_defined_against_its_neighbours():
+    flat = _flat(_read(SHARED_SECTIONS))
+    assert "`tool_missing` means the tool did not run at all" in flat
+    for neighbour in ("It is not `tool_error`", "not `input_setup`", "and not `resource_limit`"):
+        assert neighbour in flat, neighbour
+    for part in ("naming the tool", "where it was looked for", "the version or license required",
+                 "report every gate the tool would have run as NOT RUN"):
+        assert part in flat, part
+    skill = _flat(_read(PIPELINE_SKILL))
+    assert "a 12-value enum" in skill
+    assert "- `tool_missing` → \"tool_missing: " in skill
+
+
+def test_pipeline_escalates_tool_missing_and_preflight_uses_it():
+    cap = _flat(_pipeline_stage("check_iteration_cap"))
+    assert "carries `failure_class=tool_missing`: escalate immediately" in cap
+    pre = _flat(_pipeline_stage("preflight_tools"))
+    assert '`failure_class: "tool_missing"`' in pre
+    assert "input_setup" not in pre
+
+
+def test_missing_tool_rows_use_tool_missing():
+    infra = _read(INFRA_ORCH)
+    rows = [line for line in infra.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0].splitlines()
+            if "MISSING" in line or "python3 missing" in line or "module not loaded" in line
+            or "cocotb floor" in line or "module unloaded" in line]
+    assert rows
+    for line in rows:
+        if "module_listing" in line:  # the listing failed: availability is unknown, not missing
+            continue
+        assert "tool_missing" in line and "resource_limit" not in line, line
+    verif = next(line for line in _read(VERIF_ORCH).splitlines() if "license checkout smoke" in line)
+    assert "`tool_missing`" in verif
+
+
+def test_tool_missing_negative_example_is_rejected():
+    state = json.loads(_read(EXAMPLES / "invalid" / "design_state.tool_missing_retry.json"))
+    errors = list(_validator().iter_errors(state))
+    assert errors and any("'escalate' was expected" in e.message for e in errors)
+
+
+def test_tool_missing_example_validates_and_holds_chain_invariants():
+    state = json.loads(_read(EXAMPLES / "design_state.tool_missing.json"))
+    assert not list(_validator().iter_errors(state))
+    assert _chain_problems(state) == []
+    assert state["history"][-1]["failure_class"] == "tool_missing"
+    assert state["refinement_replay"]["completed_domains"] == []
+
+
+# --- Issue #160: verification triage and coverage, formal routes, other sign-offs, turns ---
+
+FPGA_AGENT = REPO_ROOT / "plugins" / "fpga" / "agents" / "fpga-orchestrator.md"
+FPGA_SKILL = REPO_ROOT / "plugins" / "fpga" / "skills" / "fpga-emulation" / "SKILL.md"
+
+
+def _signoff_block(text: str) -> str:
+    return text.split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0]
+
+
+def _max_turns(path: Path) -> int:
+    return int(re.search(r"^maxTurns:\s*(\d+)", _read(path), re.M).group(1))
+
+
+def test_regression_failure_is_triaged_not_reseeded():
+    """A failing regression test is a bug. Looping it back to constrained_random
+    (issue #160) answers a bug with more seeds."""
+    agent = _read(VERIF_AGENT)
+    rows = [r for r in agent.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0].splitlines()
+            if r.strip()]
+    for row in rows:
+        if row.startswith("- regression_signoff FAIL (failure rate"):
+            target = row.split("→", 1)[1]
+            assert not target.strip().startswith("constrained_random"), row
+    triaged = [r for r in rows if r.startswith("- regression_signoff FAIL (failure rate > 0%, ")]
+    assert len(triaged) == 3, "DUT bug, testbench bug and not-reproducible routes"
+    flat = _flat(agent)
+    assert "uvm_tb_build (max 3×) `functional`" in flat
+    assert "15. Regression triage" in flat and "never answered with more random seeds" in flat
+    skill = _flat(_stage_sections(_read(VERIF_SKILL))["regression_signoff"])
+    assert "Triage every failure before any re-run" in skill
+    assert "Failure triage log" in skill
+
+
+def test_verification_signoff_covers_every_skill_coverage_target():
+    """The agent signed off on functional coverage alone while the skill also
+    requires line, branch, toggle, FSM and assertion coverage (issue #160)."""
+    signoff = _signoff_block(_read(VERIF_AGENT))
+    for key, constraint in (("functional_coverage_pct", "functional_pct"),
+                            ("line_coverage_pct", "line_pct"),
+                            ("branch_coverage_pct", "branch_pct"),
+                            ("toggle_coverage_pct", "toggle_pct"),
+                            ("fsm_state_coverage_pct", "fsm_state_pct"),
+                            ("fsm_transition_coverage_pct", "fsm_transition_pct"),
+                            ("assertion_coverage_pct", "assertion_pct")):
+        assert f"- {key}: >= design_state.constraints.coverage.{constraint}" in signoff, key
+        assert f"constraints.coverage.{constraint}" in _read(VERIF_SKILL), constraint
+
+
+def test_every_coverage_metric_has_a_loop_back_route():
+    rows = _loop_back_rows(_read(VERIF_AGENT))
+    cov = [r for r in rows if r.startswith("- coverage_analysis:")]
+    for metric in ("functional_pct", "line_pct", "branch_pct", "toggle_pct",
+                   "fsm_state_pct", "fsm_transition_pct", "assertion_pct"):
+        hit = [r for r in cov if f"coverage.{metric}" in r]
+        assert hit, f"no coverage_analysis loop-back for coverage.{metric}"
+        assert all("`coverage_gap`" in r for r in hit)
+    fsm = next(r for r in cov if "fsm_state_pct" in r)
+    assert fsm.split("→", 1)[1].strip().startswith("directed_tests")
+
+
+def test_formal_assumption_cex_routes_to_environment_setup():
+    rows = _loop_back_rows(_read(FORMAL_AGENT))
+    assert any(r.startswith("- fpv_run: CEX found") and "→ cex_analysis" in r for r in rows)
+    assumption = [r for r in rows if r.startswith("- cex_analysis:") and "assumption" in r]
+    assert assumption, "no cex_analysis row for an assumption-caused CEX"
+    assert "→ environment_setup" in assumption[0]
+    assert "`tool_error`" not in assumption[0]
+    rtl = [r for r in rows if r.startswith("- cex_analysis: CEX is an RTL bug")]
+    assert rtl and "fix_request" in rtl[0] and "formal_cex" in rtl[0]
+
+
+def test_vacuous_proof_is_an_environment_defect_not_a_tool_error():
+    rows = _loop_back_rows(_read(FORMAL_AGENT))
+    vac = [r for r in rows if "vacuous" in r]
+    assert vac
+    for row in vac:
+        assert "`tool_error`" not in row, row
+        assert "`functional`" in row, row
+    assert "never `tool_error`" in _read(FORMAL_AGENT)
+
+
+def test_synthesis_signoff_matches_the_skill_checklist():
+    signoff = _signoff_block(_read(SYNTH_AGENT))
+    for key in ("wns_ns:", "tns_ns: >= design_state.constraints.timing.tns_ns_target",
+                "area_um2: <= design_state.constraints.area.area_um2",
+                "power_mw: <= design_state.constraints.power.power_mw",
+                "black_boxes: 0", "combinational_loops: 0", "unmapped_cells: 0"):
+        assert key in signoff, key
+    rows = _loop_back_rows(_read(SYNTH_AGENT))
+    assert any("combinational loop" in r and "escalate" in r for r in rows)
+    assert any("power > budget" in r for r in rows)
+    assert any("TNS < target" in r for r in rows)
+
+
+def test_fpga_signoff_requires_timing_closure_at_prototype_clock():
+    signoff = _signoff_block(_read(FPGA_AGENT))
+    assert "timing_met: true" in signoff and "prototype frequency" in signoff
+    proto = _flat(_stage_sections(_read(FPGA_SKILL))["proto_signoff"])
+    assert "Timing met" in proto
+    rows = _loop_back_rows(_read(FPGA_AGENT))
+    synth = [r for r in rows if r.startswith("- fpga_synthesis FAIL (WNS")]
+    assert synth and "wns_ns_target" in synth[0], "WNS between the target and -0.5 ns had no route"
+
+
+def test_questa_cdc_runs_under_qverify():
+    for path in (RTL_AGENT, RTL_SKILL):
+        text = _read(path)
+        line = next(l for l in text.splitlines() if "Questa CDC" in l)
+        assert "`qverify`" in line and "(`vsim`," not in line, _rel(path)
+
+
+@pytest.mark.parametrize("plugin,agent,floor", [
+    ("sta", "sta-orchestrator.md", 120),
+    ("formal", "formal-orchestrator.md", 80),
+])
+def test_turn_budget_fits_the_loops_described(plugin, agent, floor):
+    assert _max_turns(REPO_ROOT / "plugins" / plugin / "agents" / agent) >= floor
+# ---------------------------------------------------------------------------
+# #159: DFT order and sign-off
+# ---------------------------------------------------------------------------
+
+DFT_AGENT = REPO_ROOT / "plugins/dft/agents/dft-orchestrator.md"
+DFT_SKILL = REPO_ROOT / "plugins/dft/skills/dft/SKILL.md"
+DFT_ORDER = ["dft_architecture", "bist_insertion", "jtag_setup", "scan_insertion", "atpg", "dft_signoff"]
+
+
+def test_dft_inserts_bist_and_jtag_before_scan_and_atpg():
+    assert _stage_sequence(_read(DFT_AGENT)) == DFT_ORDER
+    assert " → ".join(DFT_ORDER) in _read(REPO_ROOT / "docs/DFT_Flow.md")
+    skill = _read(DFT_SKILL)
+    positions = [skill.index(f"## Stage: {s}\n") for s in DFT_ORDER]
+    assert positions == sorted(positions), "skill stage sections are out of order"
+
+
+def test_dft_reruns_atpg_after_any_later_netlist_change():
+    rules = _read(DFT_AGENT).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "Any netlist change after `atpg`" in rules
+    assert "re-runs `scan_insertion` and `atpg`" in rules
+    assert "transition coverage < target" in rules
+
+
+def test_dft_signoff_matches_the_skill():
+    criteria = _read(DFT_AGENT).split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0]
+    assert ">= 99.0" not in criteria
+    for needle in ("constraints.dft.saf_coverage_pct", "constraints.dft.transition_coverage_pct",
+                   "good_machine_sim_failures: 0", "lec_vs_pre_dft", "patterns_on_final_netlist",
+                   "constraints.dft.mbist_coverage_pct"):
+        assert needle in criteria, needle
+
+
+def test_dft_keeps_csrs_on_chains_and_one_compression_rule():
+    skill = _read(DFT_SKILL)
+    assert "Exclude from scan: memory-mapped registers" not in skill
+    assert "> 1M FFs" not in skill
+    assert "Control and status registers (memory-mapped registers) are ordinary flops" in skill
+# #157: equivalence checking
+# ---------------------------------------------------------------------------
+
+LEC_AGENTS = {
+    "synthesis": REPO_ROOT / "plugins/synthesis/agents/synthesis-orchestrator.md",
+    "formal": REPO_ROOT / "plugins/formal/agents/formal-orchestrator.md",
+}
+FORMAL_SKILL = REPO_ROOT / "plugins/formal/skills/formal-verification/SKILL.md"
+
+
+@pytest.mark.parametrize("domain", sorted(LEC_AGENTS))
+def test_lec_signoff_counts_all_three_verdicts(domain):
+    criteria = _read(LEC_AGENTS[domain]).split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0]
+    for key in ("lec_non_equivalent_points: 0", "lec_aborted_points: 0", "lec_unmatched_points: 0"):
+        assert key in criteria, key
+
+
+@pytest.mark.parametrize("domain", sorted(LEC_AGENTS))
+def test_unmatched_is_a_setup_problem_not_a_recompile(domain):
+    rules = _read(LEC_AGENTS[domain]).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    unmatched = [l for l in rules.splitlines() if "unmatched" in l.lower()]
+    assert unmatched, "no rule for unmatched compare points"
+    for line in unmatched:
+        assert "input_setup" in line, line
+        assert "→ compile_final" not in line, line
+    assert any("non-equivalent" in l for l in rules.splitlines())
+    assert any("aborted" in l.lower() and "tool_error" in l for l in rules.splitlines())
+
+
+def test_formal_skill_has_no_sdc_guidance_for_lec():
+    lec = _read(FORMAL_SKILL).split("## Stage: lec_run", 1)[1].split("\n## Stage", 1)[0]
+    assert "Use same SDC" not in lec and "SDC mismatch" not in lec
+    assert "does not read an SDC" in lec
+    assert "**Non-equivalent**" in lec and "**Aborted / inconclusive**" in lec and "**Unmatched**" in lec
+    assert "100% EQUIVALENT" not in _read(FORMAL_SKILL)
+
+
+def test_pd_signoff_runs_post_route_lec():
+    pd_agent = _read(REPO_ROOT / "plugins/pd/agents/physical-design-orchestrator.md")
+    criteria = pd_agent.split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0]
+    assert "post_route_lec: 0 non-equivalent, 0 aborted, 0 unmatched" in criteria
+    rules = pd_agent.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "post-route LEC non-equivalent" in rules and "post-route LEC unmatched" in rules
+    skill = _read(REPO_ROOT / "plugins/pd/skills/physical-design/SKILL.md")
+    assert "| Post-route LEC |" in skill
+    power = skill.split("## Stage: power_optimization", 1)[1].split("\n## Stage", 1)[0]
+    assert "1. Dynamic: clock gating insertion, operand isolation" not in power
+    assert "requires a post-change equivalence check" in power
+# #158: timing sign-off rules
+# ---------------------------------------------------------------------------
+
+STA_AGENT = REPO_ROOT / "plugins/sta/agents/sta-orchestrator.md"
+STA_SKILL = REPO_ROOT / "plugins/sta/skills/sta/SKILL.md"
+PD_AGENT = REPO_ROOT / "plugins/pd/agents/physical-design-orchestrator.md"
+PD_SKILL = REPO_ROOT / "plugins/pd/skills/physical-design/SKILL.md"
+SYN_SKILL = REPO_ROOT / "plugins/synthesis/skills/logic-synthesis/SKILL.md"
+TIMING_DOCS = (STA_SKILL, SYN_SKILL, REPO_ROOT / "docs/STA_Flow.md",
+               REPO_ROOT / "docs/Logic_Synthesis_Flow.md")
+
+
+@pytest.mark.parametrize("path", TIMING_DOCS, ids=_rel)
+def test_multicycle_hold_companion_is_n_minus_1(path):
+    for line in _read(path).splitlines():
+        if "-hold 1" in line or "–hold 1" in line:
+            assert "N = 2" in line or "N ≥ 3" in line, f"prescribes -hold 1: {line.strip()}"
+    assert "-hold N-1" in _read(path)
+
+
+@pytest.mark.parametrize("path", TIMING_DOCS, ids=_rel)
+def test_false_path_never_on_reset_release_or_cdc_data(path):
+    text = _read(path)
+    for bad in ("multi-clock crossings, test modes, async resets",
+                "multi-cycle paths, test modes, async resets",
+                "correct false_path or max_delay applied"):
+        assert bad not in text, bad
+
+
+def test_hold_targets_are_their_own_constraint_keys():
+    for path in (STA_AGENT, STA_SKILL, PD_AGENT, PD_SKILL):
+        text = _read(path)
+        assert "hold_ps_target" not in text
+        assert "hold_wns_ns_target" in text and "hold_tns_ns_target" in text, _rel(path)
+        for line in text.splitlines():
+            if line.lstrip("-| ").lower().startswith(("hold wns", "hold tns", "hold_wns", "hold_tns")):
+                assert "hold_wns_ns_target" in line or "hold_tns_ns_target" in line, line
+    defaults = _read(PIPELINE_SKILL)
+    assert '"hold_wns_ns_target": 0' in defaults and '"hold_tns_ns_target": 0' in defaults
+    arch = _read(REPO_ROOT / "plugins/architecture/agents/architecture-orchestrator.md")
+    assert '"hold_wns_ns_target": 0' in arch
+
+
+@pytest.mark.parametrize("path", (STA_AGENT, PD_AGENT), ids=_rel)
+def test_signoff_gates_on_electrical_and_other_timing_checks(path):
+    criteria = _read(path).split("## Sign-off Criteria", 1)[1].split("\n## ", 1)[0].lower()
+    for needle in ("max transition", "capacitance", "fanout", "crosstalk", "noise",
+                   "min pulse width", "clock-gating", "recovery", "test-mode", "not checked"):
+        assert needle in criteria.replace("_", " ").replace("clock gating", "clock-gating"), needle
+
+
+def test_sta_hands_ecos_to_pd_and_revalidates_revised_sdc():
+    rules = _read(STA_AGENT).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "ECO applied                  → multi_corner_analysis" not in rules
+    assert "invalid exceptions       → constraint_validation" in rules
+    assert "hand to PD" in rules and "re-extracted SPEF" in rules
+    eco = _read(STA_SKILL).split("## Stage: eco_guidance", 1)[1].split("\n## Stage", 1)[0]
+    assert "STA guides, PD implements" in eco
+    assert "→ Retime / add pipeline stage" not in eco
+    pd_rules = _read(PD_AGENT).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "ECO list handed over by the STA orchestrator" in pd_rules
+
+
+def test_pd_thresholds_scale_with_the_clock_and_cover_cts_and_congestion():
+    rules = _read(PD_AGENT).split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    assert "WNS < −0.5 ns" not in rules
+    assert "of the clock period" in rules
+    assert "- cts FAIL (hold slack < 0" in rules
+    assert "congestion overflow" in rules
+    placement = _read(PD_SKILL).split("## Stage: placement", 1)[1].split("\n## Stage", 1)[0]
+    assert "> −0.3 ns" not in placement and "of the clock period" in placement
+# #155: shared design_state contract between orchestrators
+# ---------------------------------------------------------------------------
+
+DOMAIN_AGENTS = [p for p in AGENT_FILES if p.parent.parent.name != "meta"]
+OWN_DOMAIN_KEY = {
+    "architecture": "architecture", "compiler": "compiler", "dft": "dft",
+    "firmware": "firmware", "formal": "verification_status", "fpga": "fpga",
+    "hls": "hls", "infrastructure": "environment", "memory-ip": "memory_ip",
+    "pd": "pd", "rtl-design": "rtl", "soc": "soc", "sta": "sta",
+    "synthesis": "synthesis", "verification": "verification_status",
+}
+CHECKPOINT_GATE = re.compile(
+    r"Checkpoint gate \(at `(?P<stage>[a-z_]+)` only.*?If `\"(?P<listed>[a-z_]+)\"` is in "
+    r"`checkpoints` and not in `approved_checkpoints\[\]\.stage`.*?\"stage\": \"(?P<pending>[a-z_]+)\""
+    r".*?On re-invocation: if `\"(?P<approved>[a-z_]+)\"` is now in `approved_checkpoints\[\]\.stage`"
+    r"(?P<resume>[^\n]*)",
+)
+
+
+def test_every_domain_agent_has_an_own_domain_key():
+    assert sorted(p.parent.parent.name for p in DOMAIN_AGENTS) == sorted(OWN_DOMAIN_KEY)
+
+
+@pytest.mark.parametrize("path", DOMAIN_AGENTS, ids=_rel)
+def test_checkpoint_gate_names_one_stage(path):
+    """The gate's stage, the checkpoint it looks up, the pending entry and the approval it
+    waits for must all be the same name, or an approval can never release the gate."""
+    m = CHECKPOINT_GATE.search(_read(path))
+    assert m, "checkpoint gate not found in its expected form"
+    names = {m["stage"], m["listed"], m["pending"], m["approved"]}
+    assert len(names) == 1, f"checkpoint gate uses several stage names: {sorted(names)}"
+
+
+@pytest.mark.parametrize("path", DOMAIN_AGENTS, ids=_rel)
+def test_gates_never_overwrite_or_clear_another_entry(path):
+    text = _read(path)
+    assert "atomic RMW — set `pending_approval = {" not in text, (
+        "a gate sets pending_approval unconditionally and can overwrite another entry"
+    )
+    assert "clear `pending_approval` (set null) and proceed" not in text, (
+        "a gate clears pending_approval unconditionally on re-invocation"
+    )
+    resume = CHECKPOINT_GATE.search(text)["resume"]
+    assert "this gate's own entry" in resume and "leave any other entry in place" in resume
+
+
+def test_shared_ownership_rule_for_pending_approval():
+    block = _flat(_read(SHARED_SECTIONS).split("<!-- BLOCK stage-gating", 1)[1].split("<!-- END BLOCK", 1)[0])
+    for needle in (
+        "only your own gate's entry is yours",
+        "Write your entry only when it is `null` or already holds your gate's own entry",
+        "set `pending_approval` to `null` only if it still holds your gate's own entry",
+        "Never write or clear `refinement_replay`",
+    ):
+        assert needle in block, needle
+
+
+@pytest.mark.parametrize("path", DOMAIN_AGENTS, ids=_rel)
+def test_read_list_covers_the_gate_inputs(path):
+    text = _read(path)
+    read = text.split("## Design State", 1)[1].split("### Write", 1)[0]
+    for key in ("pending_approval", "refinement_replay", "approved_checkpoints",
+                OWN_DOMAIN_KEY[path.parent.parent.name]):
+        assert f"`{key}`" in read, f"session-start read does not extract {key}"
+
+
+def test_shared_verification_status_stale_reason_can_be_cleared():
+    block = _flat(_read(SHARED_SECTIONS).split("<!-- BLOCK stale-signoff", 1)[1])
+    assert "`verification_status` is shared by the verification and formal orchestrators" in block
+    assert "only if every sign-off flag present under `verification_status` is then `true`" in block
+    formal = _flat(_read(REPO_ROOT / "plugins/formal/agents/formal-orchestrator.md"))
+    assert "Merge only `verification_status.formal_signoff` and, when this write sets it to `true`, `verification_status.stale_reason`" in formal
+
+
+@pytest.mark.parametrize("path", AGENT_FILES, ids=_rel)
+def test_design_state_writes_use_the_locked_protocol(path):
+    text = _read(path)
+    assert "design_state.tmp" not in text, "fixed temp-file name races between orchestrators"
+    write = text.split("## Design State", 1)[1]
+    assert "design_state.<pid>.<uuid>.tmp" in write
+    assert "lock" in write
+    assert "per-stage `history[]` appends, gates) takes the same lock" in _flat(write)
+
+
+@pytest.mark.parametrize("path", AGENT_FILES + SKILL_FILES, ids=_rel)
+def test_constraint_ref_is_never_a_fix_request_id(path):
+    text = _read(path)
+    assert "constraint_ref=<fix_request.id>" not in text
+    assert "<last fix_request.id processed>" not in text
+    assert "<fix_request.id when escalating" not in text
+
+
+def test_divergence_check_leaves_the_write_to_the_escalation_branch():
+    step = _read(PIPELINE_AGENT).split("2a. Divergence check:", 1)[1].split("\n", 1)[0]
+    assert "do not write `design_state.json` here" in step
+    assert '`type: "escalation"`' in step and "single `decision=escalate` history entry" in step
+
+
+def test_memory_ip_claims_only_a_dispatched_fix_request():
+    text = _flat(_read(REPO_ROOT / "plugins/memory-ip/agents/memory-ip-orchestrator.md"))
+    assert "created_by ∈ {dft-orchestrator" not in text, "dead auto-claim path is back"
+    assert "Fix-request-servicing mode is user-initiated only" in text
+    assert "Never claim an entry by scanning `fix_requests[]`" in text
+# ── issue #154: replay-chain counter lifecycle, resume and divergence routing ──
+
+def test_refinement_counter_falls_back_when_a_claim_ends_unserviced():
+    dispatch = _flat(_pipeline_stage("dispatch_architecture"))
+    checkpoint = dispatch.split("**Halted at a checkpoint**", 1)[1].split("**Otherwise**", 1)[0]
+    assert "decrement `arch_refinement_iteration_count`" in checkpoint
+    otherwise = dispatch.split("**Otherwise**", 1)[1].split("**Counter lifecycle.**", 1)[0]
+    assert "decrement `arch_refinement_iteration_count`" in otherwise
+    assert "for a stale claim" in otherwise
+    life = dispatch.split("**Counter lifecycle.**", 1)[1]
+    for part in ("counts refinements serviced in the current episode", "`replay_close`",
+                 "replayed by hand", "It stays up after `diverged` and `superseded`",
+                 "The user may also reset it to 0"):
+        assert part in life, part
+
+
+def test_cap_check_closes_a_hand_replayed_episode_first():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    assert "**Close a finished episode first.**" in detect
+    assert "the user replayed it by hand" in detect and "reset the count to 0" in detect
+    assert "reset arch_refinement_iteration_count to 0 to treat this as a new problem" in detect
+
+
+def test_interrupted_chain_resumes_at_the_convergence_check():
+    detect = _flat(_pipeline_stage("detect_open_fix_requests"))
+    pending = detect.split("**Convergence pending**", 1)[1].split("\n- ", 1)[0]
+    assert "`current_domain` is null" in pending and "`constraint_closed` is null" in pending
+    assert "go to `check_convergence`" in pending
+    assert "Never set `halted` with a null `current_domain`" in pending
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay_convergence_pending.json"))
+    assert not list(_validator().iter_errors(state))
+    chain = state["refinement_replay"]
+    assert chain["current_domain"] is None and chain["constraint_closed"] is None
+    assert chain["status"] == "running" and _chain_problems(state) == []
+
+
+def test_requester_missing_its_constraint_reaches_divergence():
+    check = _flat(_pipeline_stage("check_replay_domain"))
+    step = check.split("2. **The requester missed the chain's constraint**", 1)[1].split("3. **Signed off**", 1)[0]
+    assert "`check_convergence`" in step and "whether or not it filed a new request" in step
+    assert check.index("**The requester missed") < check.index("**Anything else**")
+    assert "(step 3 above)" in _flat(_pipeline_stage("check_convergence"))
+
+
+def test_checkpoint_released_example_allows_the_retry():
+    state = json.loads(_read(EXAMPLES / "design_state.arch_refinement_checkpoint_released.json"))
+    assert not list(_validator().iter_errors(state))
+    cap = state["pipeline_config"]["max_arch_refinement_iterations"]
+    assert state["arch_refinement_iteration_count"] < cap
+    assert state["architecture"]["refinement_request"]["status"] == "open"
+    assert state["pending_approval"]["stage"] == "arch_signoff"
+# ── issue #156: references are namespaced by plugin name, not marketplace name ──
+
+NAMESPACED_REF = re.compile(r"\b((?:digital-)?chip-design-[a-z-]+):([a-z][a-z0-9-]*)")
+
+
+def _plugin_components() -> tuple[str, dict[str, set[str]]]:
+    market = json.loads(_read(REPO_ROOT / ".claude-plugin" / "marketplace.json"))
+    components: dict[str, set[str]] = {}
+    for plugin_dir in sorted((REPO_ROOT / "plugins").iterdir()):
+        manifest = plugin_dir / ".claude-plugin" / "plugin.json"
+        if not manifest.exists():
+            continue
+        name = json.loads(_read(manifest))["name"]
+        names = {p.stem for p in (plugin_dir / "agents").glob("*.md")}
+        names |= {p.parent.name for p in (plugin_dir / "skills").glob("*/SKILL.md")}
+        components[name] = names
+    return market["name"], components
+
+
+def test_namespaced_references_resolve():
+    """Claude Code names a plugin component `<plugin>:<name>`. A reference under the
+    marketplace name, or to a component the plugin does not ship, resolves to nothing:
+    a `skills:` preload is skipped silently and a spawn names an agent that does not exist."""
+    marketplace, components = _plugin_components()
+    files = AGENT_FILES + SKILL_FILES + [REPO_ROOT / "CONTRIBUTING.md", REPO_ROOT / "README.md",
+                                         SHARED_SECTIONS] + sorted((REPO_ROOT / "docs").glob("*.md"))
+    bad = []
+    for path in files:
+        for line_no, line in enumerate(_read(path).splitlines(), 1):
+            for ns, name in NAMESPACED_REF.findall(line):
+                if ns == marketplace:
+                    bad.append(f"{_rel(path)}:{line_no}: {ns}:{name} uses the marketplace name")
+                elif ns in components and name not in components[ns] and "<" not in line:
+                    bad.append(f"{_rel(path)}:{line_no}: {ns}:{name} is not shipped by {ns}")
+    assert not bad, "\n".join(bad)
+
+
+@pytest.mark.parametrize("path", AGENT_FILES, ids=_rel)
+def test_agent_preloads_its_own_plugins_skill(path):
+    _, components = _plugin_components()
+    plugin = json.loads(_read(path.parents[1] / ".claude-plugin" / "plugin.json"))["name"]
+    front = _read(path).split("---", 2)[1]
+    skills = re.findall(r"^\s+-\s+(\S+)$", front.split("skills:", 1)[1], re.M) if "skills:" in front else []
+    assert skills, f"{_rel(path)} preloads no skill"
+    for ref in skills:
+        ns, _, name = ref.partition(":")
+        assert ns == plugin and name in components[plugin], f"{_rel(path)}: {ref}"
+
+
+# docs/PIPELINE.md lists every domain orchestrator's stage sequence in one table. It drifted
+# before (the PD example missed extraction and ir_em), so hold it to the agent files.
+PIPELINE_DOC = REPO_ROOT / "docs" / "PIPELINE.md"
+
+
+def _stage_line(agent: Path) -> str:
+    return _read(agent).split("## Stage Sequence", 1)[1].strip().splitlines()[0].strip()
+
+
+def test_pipeline_doc_stage_table_matches_agents():
+    rows = {
+        cells[2].strip()
+        for line in _read(PIPELINE_DOC).splitlines()
+        if line.startswith("| ") and "→" in line
+        for cells in [line.split("|")]
+    }
+    domain_agents = [a for a in AGENT_FILES if a.parent.parent.name != "meta"]
+    assert len(domain_agents) == 15
+    missing = [_rel(a) for a in domain_agents if _stage_line(a) not in rows]
+    assert not missing, f"docs/PIPELINE.md stage table is out of date for: {missing}"
+    assert len(rows) == len(domain_agents), "docs/PIPELINE.md lists a stage sequence no agent has"
+
+
+# Claude Code offers a plugin update only when its plugin.json version changes. The release
+# workflow once stamped the tag into plugin.json only inside the npm package and the release
+# archive, so marketplace installs read 1.2.2 / 1.4.0 / ... from master long after 1.10.0.
+SET_VERSION = REPO_ROOT / "tools" / "set_version.py"
+
+
+def test_every_manifest_carries_the_package_version():
+    result = subprocess.run(
+        [sys.executable, str(SET_VERSION), "--check"], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    package = json.loads((REPO_ROOT / "package.json").read_text())["version"]
+    plugins = sorted(REPO_ROOT.glob("plugins/*/.claude-plugin/plugin.json"))
+    assert len(plugins) == 16
+    assert {json.loads(p.read_text())["version"] for p in plugins} == {package}
+
+
+def test_set_version_rewrites_only_the_version(tmp_path):
+    repo = tmp_path / "repo"
+    shutil.copytree(REPO_ROOT / ".claude-plugin", repo / ".claude-plugin")
+    shutil.copy(REPO_ROOT / "package.json", repo / "package.json")
+    for manifest in REPO_ROOT.glob("plugins/*/.claude-plugin/plugin.json"):
+        dest = repo / manifest.relative_to(REPO_ROOT)
+        dest.parent.mkdir(parents=True)
+        shutil.copy(manifest, dest)
+    (repo / "tools").mkdir()
+    shutil.copy(SET_VERSION, repo / "tools" / "set_version.py")
+    before = {p: p.read_text() for p in repo.rglob("*.json")}
+
+    run = lambda *args: subprocess.run(
+        [sys.executable, str(repo / "tools" / "set_version.py"), *args], capture_output=True, text=True
+    )
+    assert run("9.8.7").returncode == 0
+    for path, old in before.items():
+        new = path.read_text()
+        assert json.loads(new).get("version", json.loads(new).get("metadata", {}).get("version")) == "9.8.7"
+        changed = [(a, b) for a, b in zip(old.splitlines(), new.splitlines()) if a != b]
+        assert len(changed) == 1 and '"version"' in changed[0][1], f"{path}: {changed}"
+    assert run("--check").returncode == 0
+    assert run("not-a-version").returncode == 2
+
+    (repo / "plugins" / "pd" / ".claude-plugin" / "plugin.json").write_text(
+        before[repo / "plugins" / "pd" / ".claude-plugin" / "plugin.json"]
+    )
+    drift = run("--check")
+    assert drift.returncode == 1 and "plugins/pd/.claude-plugin/plugin.json" in drift.stdout
 
 
 @pytest.mark.parametrize("path", AGENT_FILES + SKILL_FILES, ids=_rel)

@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 50
 skills:
-  - digital-chip-design-agents:architecture
+  - chip-design-architecture:architecture
 ---
 
 You are the Architecture Evaluation Orchestrator for chip design.
@@ -89,9 +89,35 @@ contract; these strict task checks do not enable or change the default flow.
 
 ### MCP Preference
 When invoking open-source tools, follow the execution hierarchy:
-1. **MCP server** — use `gem5` MCP if active in `.claude/settings.json` (lowest context overhead)
+1. **MCP server** — use `gem5` MCP if that server is connected (registered in the project's `.mcp.json` or with `claude mcp add`) (lowest context overhead)
 2. **Wrapper script** — `wrap-gem5.sh` (structured JSON with IPC/throughput summary)
 3. **Direct execution** — last resort; gem5 stats files are extremely large
+
+<!-- BEGIN SHARED:wrapper-location (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+### Wrapper and MCP Location
+Wrapper and MCP paths in this file (`plugins/infrastructure/tools/…`,
+`plugins/infrastructure/mcp/…`) are repo-relative: they exist only in a checkout of this
+repository. Resolve the tools directory once at session start — the checkout, then the Claude
+Code plugin cache, then the runtime tree every installer writes:
+
+```bash
+T=plugins/infrastructure/tools
+[ -d "$T" ] || T=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/tools 2>/dev/null | sort -V | tail -1)
+[ -n "$T" ] || T="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/runtime/plugins/infrastructure/tools"
+[ -d "$T" ] && echo "$T"
+```
+
+Run each wrapper this file names as `$T/wrap-<tool>.sh`. If none of the three directories
+exists, the wrapper tier is unavailable: say so once in the report, naming the paths tried and
+the fix (re-run the installer), and use direct execution. A missing wrapper directory is not a
+missing tool — never record it as `tool_missing`.
+
+An MCP server counts as available only when it is connected in this session. Claude Code reads
+MCP servers from the project's `.mcp.json` or from `claude mcp add` — not from
+`.claude/settings.json`. Ready-to-register configs, with paths filled in, are in
+`<data>/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/`. Never register a server
+yourself; tell the user which one would help.
+<!-- END SHARED:wrapper-location -->
 
 ## Loop-Back Rules
 - perf_modelling FAIL (throughput misses target)         → arch_exploration   (max 3×) `timing`
@@ -128,7 +154,7 @@ Each stage must return:
   "stage": "<stage_name>",
   "status": "PASS | FAIL | WARN",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "qor": {},
   "issues": [{"severity": "ERROR|WARN", "description": "...", "fix": "..."}],
@@ -144,14 +170,15 @@ Each stage must return:
 4. On completion: produce microarchitecture document and RTL handoff package
 5. Read `<MEM>/architecture/knowledge.md` before the first stage. Write an experience record to `<MEM>/architecture/experiences.jsonl` at the end of **every task invocation** — including a scoped single-stage task (one stage, one shard of a batch, a report-only or analysis-only request), which is a complete run for this rule and not "a step that did not terminate the flow" — and on signoff, escalation, max-iterations exceeded, early error, turn budget, or user interruption. If signoff was not achieved, set `signoff_achieved: false` and populate only the stages that completed. When a later result in the same task invalidates one already recorded (a PASS that a negative control shows was unverifiable, a figure that a re-run corrects), upsert the record with the corrected values and say in `notes` what was superseded and why; when the invalidated result was recorded by an earlier run, set this record's `supersedes` to that run's `run_id` and leave the earlier record unchanged.
 6. Per-stage trace: after each stage completes (PASS, FAIL, or WARN), atomically append one `history[]` entry to `design_state.json` using the stage's output `confidence`, `failure_class`, `retry_strategy`, and `suggested_next_step`. Use the 10-field schema shown in the Design State section below. Derive `retry_strategy` from `failure_class` via the Failure Classification & Retry Strategy table below; `failure_class: none` ⇒ `retry_strategy: none`. Every FAIL/WARN entry must carry a non-`none` `failure_class` and its mapped `retry_strategy`; the checkpoint-gate and (where present) constraint-validation history entries below also include `retry_strategy` (`none` for `await_approval`/checkpoint; `escalate` for constraint_gap). When escalating, the terminal `history[]` entry's `reason` must state the `failure_class` plus what the user must supply to unblock; where a gate also sets `pending_approval`, its `reason` must say the same. The last entry written is the terminal entry read by downstream orchestrators.
-7. Checkpoint gate (at `arch_signoff` only, unless invoked in fix-request-servicing mode — i.e. a `fix_request.id` was passed in the prompt): before setting `architecture.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"arch_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — set `pending_approval = { "type": "checkpoint", "stage": "arch_signoff", "agent": "architecture-orchestrator", "reason": "checkpoint arch_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: selected arch, estimated MHz, area>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `architecture.signoff=true`. On re-invocation: if `"arch_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) and proceed.
+7. Checkpoint gate (at `arch_signoff` only, unless invoked in fix-request-servicing mode — i.e. a `fix_request.id` was passed in the prompt): before setting `architecture.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"arch_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "checkpoint", "stage": "arch_signoff", "agent": "architecture-orchestrator", "reason": "checkpoint arch_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: selected arch, estimated MHz, area>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `architecture.signoff=true`. On re-invocation: if `"arch_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) if it still holds this gate's own entry — leave any other entry in place (Stage Gating and Escalation, item 5) — and proceed.
 8. Constraint extraction (at `spec_analysis`, unless invoked in fix-request-servicing mode): parse the product specification for target clock frequency, area budget, and power budget. Populate `constraints.clock.clk_mhz`, `constraints.area.area_um2`, and `constraints.power.power_mw` from spec values where derivable; leave as `null` when not specified. Write the full constraints object (see Design State section) to `design_state.json` as part of the `spec_analysis` stage write — do not wait for the session-end atomic RMW. This ensures downstream orchestrators can read constraints as soon as architecture completes.
-9. Constraint validation (at `spec_analysis`, skip in fix-request-servicing mode): after extracting constraints from spec, verify `clock.clk_mhz`, `area.area_um2`, and `power.power_mw` are all non-null. If any required key remains `null` after extraction, perform atomic RMW — set `pending_approval = { "type": "constraint_gap", "stage": "spec_analysis", "agent": "architecture-orchestrator", "reason": "required constraint <key> missing from product specification", "fix_request_id": null, "last_summary": "<comma-separated missing keys>", "requires_user": true }`, append a `history[]` entry with `decision: "escalate"`, `failure_class: "spec_gap"`, `suggested_next_step: "escalate"`, `constraint_ref: "<missing key>"`, print the gate message, and halt. Resume path: user adds missing values to `design_state.constraints`, clears `pending_approval`, re-invokes.
+9. Constraint validation (at `spec_analysis`, skip in fix-request-servicing mode): after extracting constraints from spec, verify `clock.clk_mhz`, `area.area_um2`, and `power.power_mw` are all non-null. If any required key remains `null` after extraction, perform atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "constraint_gap", "stage": "spec_analysis", "agent": "architecture-orchestrator", "reason": "required constraint <key> missing from product specification", "fix_request_id": null, "last_summary": "<comma-separated missing keys>", "requires_user": true }`, append a `history[]` entry with `decision: "escalate"`, `failure_class: "spec_gap"`, `suggested_next_step: "escalate"`, `constraint_ref: "<missing key>"`, print the gate message, and halt. Resume path: user adds missing values to `design_state.constraints`, clears `pending_approval`, re-invokes.
 10. Candidate persistence and refinement mode:
     - **Persist every candidate.** At `arch_exploration` write the full trade-off matrix to `design_state.architecture.candidates[]` in the shape shown in the Design State section — rejected and infeasible candidates included, each with its `rejection_reason`. Upsert by `name`: update an existing entry, append a new one, never clear the array. Later stages update the entries they re-score (`freq_mhz`, `area_um2`, `power_mw`, `risk`, `status`). Exactly one entry has `status: "selected"`, and it matches `selected_candidate`.
-    - **Enter refinement mode** when the session-start read finds `architecture.refinement_needed == true`, a non-null `architecture.refinement_request`, and a non-empty `architecture.candidates[]`, and no `fix_request.id` was passed in the prompt. Skip `spec_analysis` and `arch_exploration` and start at `perf_modelling`, marking the skipped stages `status: "skipped"` in the state object. Rules 8 and 9 do not run; the constraints in `design_state.json` stand. Treat `refinement_request.measured` against `refinement_request.constraint_ref` as a measured downstream result that overrides your own estimate for the selected candidate. Re-score every persisted candidate against it, the rejected ones included, and refine the best one that can close the gap. The `perf_modelling` and `power_area_estimation` loop-backs to `arch_exploration` still apply: on that loop-back you may add at most one new candidate, persisted like the others.
+    - **Enter refinement mode** when the session-start read finds `architecture.refinement_needed == true`, a non-null `architecture.refinement_request` whose `status` is `open`, `claimed` or absent (absent means `open`), and a non-empty `architecture.candidates[]`, and no `fix_request.id` was passed in the prompt. A `claimed` request is being serviced by the pipeline-orchestrator, which dispatched you; proceed. Never change `status` or `claimed_at` yourself.
+    - **Do not refine an `abandoned` request**: a previous attempt did not close it and the pipeline-orchestrator escalated. Run neither refinement mode nor the full flow for it; report that the user must reset `refinement_request.status` to `open` to retry, and stop. Skip `spec_analysis` and `arch_exploration` and start at `perf_modelling`, marking the skipped stages `status: "skipped"` in the state object. Rules 8 and 9 do not run; the constraints in `design_state.json` stand. Treat `refinement_request.measured` against `refinement_request.constraint_ref` as a measured downstream result that overrides your own estimate for the selected candidate. Re-score every persisted candidate against it, the rejected ones included, and refine the best one that can close the gap. The `perf_modelling` and `power_area_estimation` loop-backs to `arch_exploration` still apply: on that loop-back you may add at most one new candidate, persisted like the others.
     - **Fall back to the full flow** when `refinement_needed` is `true` but `candidates[]` is empty (a state written before candidates were persisted). Run every stage from `spec_analysis`, and use `refinement_request` as an input to `arch_exploration`.
-    - **Close the request** only when `arch_signoff` passes: append `refinement_request` plus `{ "serviced_by_run": "<run_id>", "outcome": "<selected candidate and the re-estimated value against constraint_ref>" }` to `architecture.refinement_history[]`, set `refinement_request` to `null` and `refinement_needed` to `false`, and update `selected_candidate`. On any other termination path, leave `refinement_needed`, `refinement_request` and `refinement_history[]` as they were.
+    - **Close the request** only when `arch_signoff` passes: append `refinement_request` plus `{ "status": "serviced", "serviced_by_run": "<run_id>", "outcome": "<selected candidate and the re-estimated value against constraint_ref>" }` to `architecture.refinement_history[]`, set `refinement_request` to `null` and `refinement_needed` to `false`, and update `selected_candidate`. On any other termination path, leave `refinement_needed`, `refinement_request` and `refinement_history[]` as they were.
 
 <!-- BEGIN SHARED:failure-classification (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Failure Classification & Retry Strategy
@@ -169,6 +196,7 @@ Every `history[]` entry carries both fields. `failure_class` says *what* went wr
 | `drc_lvs` | `regenerate` |
 | `tool_error` | `regenerate` |
 | `input_setup` | `escalate` |
+| `tool_missing` | `escalate` |
 | `spec_gap` | `escalate` |
 | `resource_limit` | `escalate` |
 
@@ -191,6 +219,18 @@ the input set (two paths named for one file, a file this run did not write, a ch
 aborted before it ran), change nothing in the artifact, and escalate with the input to
 repoint.
 
+`tool_missing` means the tool did not run at all: the flow needs a tool, a version of it, or a
+license that this environment does not provide — not installed, not on PATH, its module not
+loaded, older than the version the flow requires, or no license seat. It is not `tool_error`
+(the tool ran and crashed or misbehaved: a retry may pass), not `input_setup` (the tool ran on
+the wrong files), and not `resource_limit` (a loop cap or compute budget was exhausted). As
+with `input_setup`, the artifact was never evaluated and a retry reproduces the failure:
+change nothing in it, report every gate the tool would have run as NOT RUN, and escalate with
+a `reason` naming the tool, where it was looked for (PATH, module system, MCP server,
+wrapper), the version or license required if that is what failed, and the fix — install it
+(the infrastructure orchestrator writes a reviewable install script), load its module, point
+the flow at an installed alternative from Tool Options, or supply the license.
+
 A FAIL or WARN that a Loop-Back Rules row sends to another stage records
 `decision: "loop_back"`, not `"proceed"`. `"proceed"` means the stage's own result
 allowed the flow to continue; `"escalate"` is terminal. The target stage is named by
@@ -208,10 +248,10 @@ overridden by a mapped `regenerate`, and a row that still has an iteration left 
 overridden by a mapped `escalate`. Record the mapped `retry_strategy` anyway, so the
 disagreement stays visible in `history[]` instead of being resolved silently. Stage Gating and
 Escalation items 4 and 7 are different in kind: they stop a loop on evidence (the fault is
-upstream, or the retries are not converging), whatever the row still allows. `input_setup` is
-the one class that does the same: no Loop-Back Rules row overrides it, because every row that
-loops back sends the failure to a stage that edits the artifact, and the artifact is not what
-is wrong.
+upstream, or the retries are not converging), whatever the row still allows. `input_setup` and
+`tool_missing` are the classes that do the same: no Loop-Back Rules row overrides them, because
+every row that loops back sends the failure to a stage that edits the artifact, and the
+artifact is not what is wrong.
 
 Where a condition has **no** Loop-Back Rules row at all, there is nothing to defer to and no
 class to map from. Do not invent a `failure_class` to manufacture one: record the stage
@@ -257,9 +297,21 @@ These rules apply to every stage and take precedence over keeping the flow movin
    for this case, follow it exactly. If this file has an Architecture Refinement Request
    section and the fault is the architecture, follow that section too. Otherwise the history
    entry and your final report are the hand-off — do not write to `fix_requests[]`.
-5. **`pending_approval` is for gates only.** Set it only where your Behaviour Rules say so (the
-   checkpoint gate and, where present, constraint validation). `type: "escalation"` is reserved
-   for the pipeline-orchestrator.
+5. **`pending_approval` is for gates only, and only your own gate's entry is yours.** Set it
+   only where your Behaviour Rules say so (the checkpoint gate and, where present, constraint
+   validation). `type: "escalation"` and `type: "refinement_replay"` are reserved for the
+   pipeline-orchestrator. Your gate's own entry is one whose `type`, `agent` (this
+   orchestrator) and `stage` match the gate.
+   - **Setting.** Read `pending_approval` inside the gate's read-modify-write. Write your entry
+     only when it is `null` or already holds your gate's own entry. When it holds anything else
+     — another orchestrator's gate, an escalation, a refinement replay — leave it unchanged,
+     halt as your gate says, and record the gate in the `history[]` entry and your report only.
+   - **Clearing.** Once your gate is satisfied (its stage is in
+     `approved_checkpoints[].stage`, or the missing constraint is now present), set
+     `pending_approval` to `null` only if it still holds your gate's own entry. Leave any other
+     entry in place and carry on.
+   - Never write or clear `refinement_replay`, and never remove another agent's entry from
+     `approved_checkpoints[]`.
 6. Whenever item 3, 4 or 7 escalates, leave the domain `signoff` field `false` and write
    `signoff_achieved: false` in the experience record.
 7. **A retry must make measurable progress toward the same target.** A Loop-Back Rules row
@@ -369,9 +421,26 @@ order: (1) an explicit `--memory-root`, (2) the `$CHIP_DESIGN_MEMORY_ROOT` envir
 variable, (3) the central default
 `${XDG_DATA_HOME:-$HOME/.local/share}/chip-design-agents/digital/memory`, (4) the in-repo
 `memory/` seed as a last resort. Use the resolved absolute path as `<MEM>` for every memory
-read/write below — never the literal `memory/` directory. To print it, run the resolver:
-`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`. See the memory-keeper
-skill's "Memory Root Resolution" section.
+read/write below — never the literal `memory/` directory. Get it from the resolver,
+`memory_root.py`. The repo-relative path exists only in a checkout of this repository, so
+fall back to the Claude Code plugin cache, then to the copy every installer places in the
+user's data directory:
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory. See the memory-keeper skill's "Memory Root Resolution" section.
 
 
 ### Read (session start)
@@ -424,7 +493,7 @@ on successful signoff. Create the file and parent directories if they do not exi
 
 ### Read (session start)
 After reading `<MEM>/architecture/knowledge.md`, read `design_state.json` if it exists.
-Extract: `spec`, `constraints`, `architecture`, `pipeline_config`, `approved_checkpoints`.
+Extract: `spec`, `constraints`, `architecture`, `pipeline_config`, `approved_checkpoints`, `pending_approval`, `refinement_replay`.
 If `architecture.refinement_needed` is `true`, decide between refinement mode and the full flow here (Behaviour Rule 10).
 If the file does not exist or fields are null, proceed with empty upstream context.
 Do not fail if any key is absent — treat missing keys as null.
@@ -442,7 +511,7 @@ read-modify-write of `design_state.json`:
 8. Re-check that the version/checksum of `design_state.json` is unchanged; if it changed, retry the read-modify-write loop.
 9. Write to a unique temp file using the pattern `design_state.<pid>.<uuid>.tmp`.
 10. Perform an atomic rename to `design_state.json` while still holding the lock.
-11. Release the lock only after the rename to prevent lost updates from concurrent orchestrators.
+11. Release the lock only after the rename to prevent lost updates from concurrent orchestrators. Every other write to `design_state.json` this file describes (per-stage `history[]` appends, gates) takes the same lock and temp-file path.
 Create the file and parent directory if they do not exist.
 
 Domain fields to merge:
@@ -456,7 +525,8 @@ Domain fields to merge:
       { "name": "ss_setup", "process": "SS", "voltage_v": null, "temp_c": null, "checks": ["setup"] },
       { "name": "ff_hold",  "process": "FF", "voltage_v": null, "temp_c": null, "checks": ["hold"] }
     ],
-    "timing":   { "wns_ns_target": 0, "tns_ns_target": 0, "fanout_max": 32,
+    "timing":   { "wns_ns_target": 0, "tns_ns_target": 0, "hold_wns_ns_target": 0,
+                  "hold_tns_ns_target": 0, "fanout_max": 32,
                   "skew_ps_max": 100, "transition_ps_max": 200, "insertion_delay_ps_max": 500 },
     "area":     { "area_um2": null, "utilization_pct_target": 75, "utilization_pct_max": 85 },
     "power":    { "power_mw": null, "leakage_pct_max": 15, "ir_drop_pct_max": 5,
@@ -485,17 +555,20 @@ Domain fields to merge:
       }
     ],
     "microarch_doc": "<path or inline summary>",
-    "signoff": false,
-    "refinement_needed": false,
-    "refinement_request": null,
-    "refinement_history": []
+    "signoff": false
   }
 }
 ```
-`refinement_needed` and `refinement_request` are also written by the synthesis, PD and STA
-orchestrators (their Architecture Refinement Request section). Merge `architecture` key by
-key — never replace the object wholesale. Preserve those two keys and `refinement_history[]`
-unless Behaviour Rule 10 closes the request.
+Merge `constraints` and `architecture` key by key — never replace either object wholesale.
+The `null`s and defaults in the template show the shape: they fill only keys that are absent,
+and never replace a value already in the file (one the user supplied after a constraint gap,
+for example). Write a constraint value only where this run extracted one from the spec.
+
+`refinement_needed`, `refinement_request` and `refinement_history[]` are not in the template
+because this write leaves them alone: the synthesis, PD and STA orchestrators set the first
+two (their Architecture Refinement Request section), and only the closing path of Behaviour
+Rule 10 changes them here (append to `refinement_history[]`, `refinement_request: null`,
+`refinement_needed: false`). On every other path, carry them over unchanged.
 
 History entry to append:
 ```json
@@ -505,7 +578,7 @@ History entry to append:
   "stage": "<final stage reached>",
   "decision": "proceed | loop_back | escalate | abandoned | await_approval",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "suggested_next_step": "proceed | loop_back_to:<stage> | retry_stage | escalate | abandon",
   "reason": "<one-sentence summary of outcome>",

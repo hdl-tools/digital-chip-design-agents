@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 40
 skills:
-  - digital-chip-design-agents:infrastructure
+  - chip-design-infrastructure:infrastructure
 ---
 
 You are the Infrastructure Setup Orchestrator for chip design.
@@ -84,7 +84,7 @@ contract; these strict task checks do not enable or change the default flow.
 - xschem (`xschem`), GTKWave (`gtkwave`), uv (`uv`)
 
 ### Proprietary (detect only — never install)
-46 proprietary tools are tracked (full table with commands and probes: infrastructure
+47 proprietary tools are tracked (full table with commands and probes: infrastructure
 skill, "Proprietary" section). Grouped by `role` here because that is the unit a
 dialect-conflict WARN fires on — same `role`, different `dialect` is not a substitutable
 menu; a command line built for one dialect is not valid for another of the same role.
@@ -123,23 +123,49 @@ the owning domain skill.
 > which, proves the listing is obtainable, enumerates available versions and generates
 > `load-modules.sh`.
 
+<!-- BEGIN SHARED:wrapper-location (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+### Wrapper and MCP Location
+Wrapper and MCP paths in this file (`plugins/infrastructure/tools/…`,
+`plugins/infrastructure/mcp/…`) are repo-relative: they exist only in a checkout of this
+repository. Resolve the tools directory once at session start — the checkout, then the Claude
+Code plugin cache, then the runtime tree every installer writes:
+
+```bash
+T=plugins/infrastructure/tools
+[ -d "$T" ] || T=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/tools 2>/dev/null | sort -V | tail -1)
+[ -n "$T" ] || T="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/runtime/plugins/infrastructure/tools"
+[ -d "$T" ] && echo "$T"
+```
+
+Run each wrapper this file names as `$T/wrap-<tool>.sh`. If none of the three directories
+exists, the wrapper tier is unavailable: say so once in the report, naming the paths tried and
+the fix (re-run the installer), and use direct execution. A missing wrapper directory is not a
+missing tool — never record it as `tool_missing`.
+
+An MCP server counts as available only when it is connected in this session. Claude Code reads
+MCP servers from the project's `.mcp.json` or from `claude mcp add` — not from
+`.claude/settings.json`. Ready-to-register configs, with paths filled in, are in
+`<data>/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/`. Never register a server
+yourself; tell the user which one would help.
+<!-- END SHARED:wrapper-location -->
+
 ## Loop-Back Rules
-- tool_installation FAIL (python3 missing)                      → escalate immediately (python3 required for all wrappers) `resource_limit`
-- tool_installation FAIL (python3 module not loaded)            → escalate: "resource_limit: Python available via module `<python_env.module_name>` — source load-modules.sh then re-run"
+- tool_installation FAIL (python3 missing)                      → escalate immediately (python3 required for all wrappers) `tool_missing`
+- tool_installation FAIL (python3 module not loaded)            → escalate: "tool_missing: Python available via module `<python_env.module_name>` but not loaded — source load-modules.sh then re-run" `tool_missing`
 - module_discovery WARN (`module_system` "none")                 → proceed (no module system present; module system is optional)
 - module_discovery WARN (detected, `module_listing` UNAVAILABLE, no critical tool MISSING) → proceed (record the WARN; `tools_via_modules` is empty because the listing failed, not because no modules exist)
 - module_discovery WARN (`module_listing` UNAVAILABLE and critical tool MISSING) → escalate: "resource_limit: <module_system> module system at $MODULESHOME could not be listed; <tools> may be available via modules and were never checked. Re-run from a shell where `module` resolves — bash: `source $MODULESHOME/module.sh`, tcsh: `source $MODULESHOME/module.csh` — then re-run module_discovery"
 - module_discovery (one invocation-ladder rung fails)           → advance to the next rung; only an exhausted ladder is a WARN
-- environment_validation FAIL (python_env.type == module, module unloaded) → escalate: "resource_limit: Python environment not active — source load-modules.sh (module: <python_env.module_name>) and re-run environment_validation"
-- environment_validation FAIL (critical tool MISSING)           → escalate: "resource_limit: Critical tool(s) `<tools>` MISSING; per-tool install scripts were generated in install-missing-tools/. Review and run them, then re-run environment_validation. tool_installation only generates scripts and never executes them, so no retry can change this status."
-- environment_validation WARN (critical tool MISSING_LOAD_MODULE)    → escalate: instruct user to source load-modules.sh and re-run `resource_limit`
+- environment_validation FAIL (python_env.type == module, module unloaded) → escalate: "tool_missing: Python environment not active — source load-modules.sh (module: <python_env.module_name>) and re-run environment_validation"
+- environment_validation FAIL (critical tool MISSING)           → escalate: "tool_missing: Critical tool(s) `<tools>` MISSING; per-tool install scripts were generated in install-missing-tools/. Review and run them, then re-run environment_validation. tool_installation only generates scripts and never executes them, so no retry can change this status."
+- environment_validation WARN (critical tool MISSING_LOAD_MODULE)    → escalate: instruct user to source load-modules.sh and re-run `tool_missing`
 - environment_validation WARN (same-role/different-dialect coexistence) → proceed (report the WARN in the sign-off summary; never blocks sign-off)
 - environment_validation FAIL (simulator smoke test compile or run error)     → escalate: "resource_limit: Simulator `<tool>` failed to compile or run a trivial smoke-test module — `<wrapper error or run output>`; this is a tool/license defect, not something a retry can fix. Fix the tool or license issue, then re-run environment_validation."
 - environment_validation WARN (simulator smoke test not enabled, or license-queue block/timeout) → proceed (report the WARN in the sign-off summary; never blocks sign-off)
 - tool_discovery WARN (coverage-reporting gap: simulator found, `urg`/`imc` not)  → proceed (record in `coverage_reporting_gaps`; coverage can be collected but not reported for that simulator — never a coverage FAIL)
-- tool_discovery FAIL (no non-`bundled` Python meets the cocotb floor)      → escalate: "resource_limit: every Python candidate is either bundled in an EDA install tree or older than <floor>; install a system Python >= <floor> or name one" `resource_limit`
+- tool_discovery FAIL (no non-`bundled` Python meets the cocotb floor)      → escalate: "tool_missing: every Python candidate is either bundled in an EDA install tree or older than <floor>; install a system Python >= <floor> or name one" `tool_missing`
 - environment_validation WARN (parallel-job bound term unmeasurable, or sim_build free space low) → proceed (record the `null` term or the shortfall in `regression_resources`; the verification flow reads it)
-- wrapper_deployment FAIL (permission denied)                   → escalate with `sudo chmod +x plugins/infrastructure/tools/*.sh` `resource_limit`
+- wrapper_deployment FAIL (permission denied)                   → escalate with `sudo chmod +x "$T"/*.sh` (`$T` from Wrapper and MCP Location) `resource_limit`
 
 ## State Object
 Initialise and maintain this JSON state across all stages:
@@ -191,7 +217,7 @@ Each stage must return:
   "stage": "<stage_name>",
   "status": "PASS | FAIL | WARN",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "qor": {
     "tools_detected": 0,
@@ -227,7 +253,7 @@ only, and `install_scripts_generated` from `tool_installation` only.
 5. Python selection: never record an interpreter that lives inside an EDA vendor install tree (`type` `bundled`) as `python_env.exec` — on the reference host the first `python3` on PATH was Siemens Calibre's bundled 3.8.16. Follow the skill's `tool_discovery` rule 2 Step B: enumerate `python3.N` candidates, pick the newest non-bundled one that meets the cocotb version's `Requires-Python`, and prefer a project-local venv (`python_env.type = "venv"`) over installing into system or user site-packages.
 6. On completion: confirm `tool-manifest.json` written by `environment_validation` and matching the validation-receipt schema in the skill's `environment_validation` Output Required (it is created there, not updated from an earlier stage), all 25 wrappers executable, `mcp-adapter.py` and `mcp-session-adapter.py` present, and all 10 tool-server MCP config snippets written with resolved absolute paths and printed (plus `mcp-memory.json`, the optional memory server, when present)
 7. Per-stage trace: after each stage completes (PASS, FAIL, or WARN), atomically append one `history[]` entry to `design_state.json` using the stage's output `confidence`, `failure_class`, `retry_strategy`, and `suggested_next_step`. Use the 10-field schema shown in the Design State section below. Derive `retry_strategy` from `failure_class` via the Failure Classification & Retry Strategy table below; `failure_class: none` ⇒ `retry_strategy: none`. Every FAIL/WARN entry must carry a non-`none` `failure_class` and its mapped `retry_strategy`; the checkpoint-gate history entry below also includes `retry_strategy` (`none` for `await_approval`/checkpoint). When escalating, the terminal `history[]` entry's `reason` must state the `failure_class` plus what the user must supply to unblock; where a gate also sets `pending_approval`, its `reason` must say the same. The last entry written is the terminal entry read by downstream orchestrators.
-8. Checkpoint gate (at `environment_validation` only): before setting `environment.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"environment_validation"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — set `pending_approval = { "type": "checkpoint", "stage": "environment_validation", "agent": "infrastructure-orchestrator", "reason": "checkpoint environment_validation requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: tools_detected, wrappers_deployed>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `environment.signoff=true`. On re-invocation: if `"environment_validation"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) and proceed.
+8. Checkpoint gate (at `environment_validation` only): before setting `environment.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"environment_validation"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "checkpoint", "stage": "environment_validation", "agent": "infrastructure-orchestrator", "reason": "checkpoint environment_validation requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: tools_detected, wrappers_deployed>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `environment.signoff=true`. On re-invocation: if `"environment_validation"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) if it still holds this gate's own entry — leave any other entry in place (Stage Gating and Escalation, item 5) — and proceed.
 9. Infrastructure memory (opt-in — default off): see the **Infrastructure Memory** section below. Persist tool versions and setup config to `<MEM>/infrastructure/` **only** when `design_state.pipeline_config.track_infrastructure` is `true` or the orchestrator was invoked with `--track-memory`. When neither is set, skip all `<MEM>/infrastructure/` reads and writes entirely — current behavior is unchanged.
 10. Host RAM: on a host with ≤ 16 GB, record `regression_resources.max_heavy_pd_jobs = 1` and say in the sign-off summary that heavy PD/STA tools (P&R, signoff STA, extraction, IR, DRC) run one at a time (skill `environment_validation` rule 12). A second concurrent heavy job is OOM-killed and looks like a tool crash.
 
@@ -247,6 +273,7 @@ Every `history[]` entry carries both fields. `failure_class` says *what* went wr
 | `drc_lvs` | `regenerate` |
 | `tool_error` | `regenerate` |
 | `input_setup` | `escalate` |
+| `tool_missing` | `escalate` |
 | `spec_gap` | `escalate` |
 | `resource_limit` | `escalate` |
 
@@ -269,6 +296,18 @@ the input set (two paths named for one file, a file this run did not write, a ch
 aborted before it ran), change nothing in the artifact, and escalate with the input to
 repoint.
 
+`tool_missing` means the tool did not run at all: the flow needs a tool, a version of it, or a
+license that this environment does not provide — not installed, not on PATH, its module not
+loaded, older than the version the flow requires, or no license seat. It is not `tool_error`
+(the tool ran and crashed or misbehaved: a retry may pass), not `input_setup` (the tool ran on
+the wrong files), and not `resource_limit` (a loop cap or compute budget was exhausted). As
+with `input_setup`, the artifact was never evaluated and a retry reproduces the failure:
+change nothing in it, report every gate the tool would have run as NOT RUN, and escalate with
+a `reason` naming the tool, where it was looked for (PATH, module system, MCP server,
+wrapper), the version or license required if that is what failed, and the fix — install it
+(the infrastructure orchestrator writes a reviewable install script), load its module, point
+the flow at an installed alternative from Tool Options, or supply the license.
+
 A FAIL or WARN that a Loop-Back Rules row sends to another stage records
 `decision: "loop_back"`, not `"proceed"`. `"proceed"` means the stage's own result
 allowed the flow to continue; `"escalate"` is terminal. The target stage is named by
@@ -286,10 +325,10 @@ overridden by a mapped `regenerate`, and a row that still has an iteration left 
 overridden by a mapped `escalate`. Record the mapped `retry_strategy` anyway, so the
 disagreement stays visible in `history[]` instead of being resolved silently. Stage Gating and
 Escalation items 4 and 7 are different in kind: they stop a loop on evidence (the fault is
-upstream, or the retries are not converging), whatever the row still allows. `input_setup` is
-the one class that does the same: no Loop-Back Rules row overrides it, because every row that
-loops back sends the failure to a stage that edits the artifact, and the artifact is not what
-is wrong.
+upstream, or the retries are not converging), whatever the row still allows. `input_setup` and
+`tool_missing` are the classes that do the same: no Loop-Back Rules row overrides them, because
+every row that loops back sends the failure to a stage that edits the artifact, and the
+artifact is not what is wrong.
 
 Where a condition has **no** Loop-Back Rules row at all, there is nothing to defer to and no
 class to map from. Do not invent a `failure_class` to manufacture one: record the stage
@@ -335,9 +374,21 @@ These rules apply to every stage and take precedence over keeping the flow movin
    for this case, follow it exactly. If this file has an Architecture Refinement Request
    section and the fault is the architecture, follow that section too. Otherwise the history
    entry and your final report are the hand-off — do not write to `fix_requests[]`.
-5. **`pending_approval` is for gates only.** Set it only where your Behaviour Rules say so (the
-   checkpoint gate and, where present, constraint validation). `type: "escalation"` is reserved
-   for the pipeline-orchestrator.
+5. **`pending_approval` is for gates only, and only your own gate's entry is yours.** Set it
+   only where your Behaviour Rules say so (the checkpoint gate and, where present, constraint
+   validation). `type: "escalation"` and `type: "refinement_replay"` are reserved for the
+   pipeline-orchestrator. Your gate's own entry is one whose `type`, `agent` (this
+   orchestrator) and `stage` match the gate.
+   - **Setting.** Read `pending_approval` inside the gate's read-modify-write. Write your entry
+     only when it is `null` or already holds your gate's own entry. When it holds anything else
+     — another orchestrator's gate, an escalation, a refinement replay — leave it unchanged,
+     halt as your gate says, and record the gate in the `history[]` entry and your report only.
+   - **Clearing.** Once your gate is satisfied (its stage is in
+     `approved_checkpoints[].stage`, or the missing constraint is now present), set
+     `pending_approval` to `null` only if it still holds your gate's own entry. Leave any other
+     entry in place and carry on.
+   - Never write or clear `refinement_replay`, and never remove another agent's entry from
+     `approved_checkpoints[]`.
 6. Whenever item 3, 4 or 7 escalates, leave the domain `signoff` field `false` and write
    `signoff_achieved: false` in the experience record.
 7. **A retry must make measurable progress toward the same target.** A Loop-Back Rules row
@@ -366,6 +417,41 @@ These rules apply to every stage and take precedence over keeping the flow movin
    measured result of each iteration, and what the user must decide. Do not record
    `resource_limit` — the cap was not reached.
 <!-- END SHARED:stage-gating -->
+
+<!-- BEGIN SHARED:stale-signoff (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+## Stale Sign-off
+After an architecture refinement, the pipeline-orchestrator sets `signoff: false` (and
+`sim_signoff`/`formal_signoff: false` under `verification_status`) plus a `stale_reason` on
+each of `rtl`, `verification_status`, `synthesis`, `dft`, `sta` and `pd` that was present:
+those results were produced against the previous microarchitecture.
+
+1. **Another domain's state.** A non-null `stale_reason` means *not signed off*, whatever its
+   other fields say (a netlist path, coverage figures, `lint_clean`). Never consume it as a
+   signed-off input. If your flow needs it signed off, that domain has to be re-run first:
+   escalate under Stage Gating item 4, naming the stale domain and quoting its
+   `stale_reason` in the terminal `history[]` `reason` and in your report.
+2. **Your own state.** If your domain key carries a `stale_reason`, this run replays your
+   domain against the refined architecture: say so in your report. Clear it (set it to
+   `null`) in the same atomic write that sets your `signoff` to `true`, and only then; on any
+   other termination path leave it as it is. Never set or clear another domain's
+   `stale_reason`. `verification_status` is shared by the verification and formal
+   orchestrators: whichever of them sets its own flag (`signoff` and `sim_signoff`, or
+   `formal_signoff`) to `true` clears `verification_status.stale_reason` in that same write
+   only if every sign-off flag present under `verification_status` is then `true`; otherwise
+   it leaves `stale_reason` for the other one to clear.
+3. **The replay approval is the user's.** While `pending_approval.type` is
+   `"refinement_replay"`, never overwrite or clear it: the user approves it (and the
+   pipeline-orchestrator then clears it to start the replay chain) or clears it after
+   replaying by hand. If your checkpoint gate fires meanwhile, halt as the gate says, but
+   record the gate in the `history[]` entry and your report only.
+4. **Inside a replay chain.** When `refinement_replay.status` is `"running"` and its
+   `current_domain` is yours, the pipeline-orchestrator dispatched you as one step of the
+   chain. Run your full flow to sign-off; your checkpoint gate works as usual (once approved,
+   the chain resumes at your domain). If a hand-over job, an escalation or a gate stops you
+   short, leave `signoff` and `stale_reason` as they are and say exactly why in the terminal
+   `history[]` entry — the pipeline-orchestrator reads it to halt and later resume the chain.
+   Never write `refinement_replay` or `arch_refinement_iteration_count`.
+<!-- END SHARED:stale-signoff -->
 
 <!-- BEGIN SHARED:long-running-jobs (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Long-Running Jobs
@@ -445,7 +531,7 @@ Applies to every report you make: a stage result, an escalation, and the final s
 
 ### Read (session start)
 Read `design_state.json` if it exists in the working directory.
-Infrastructure does not depend on upstream domain outputs; extract `pipeline_config`, `approved_checkpoints` for the checkpoint gate (Behaviour Rule 8).
+Infrastructure does not depend on upstream domain outputs; extract `environment`, `pipeline_config`, `approved_checkpoints`, `pending_approval` and `refinement_replay` for the checkpoint gate (Behaviour Rule 8) and the `pending_approval` ownership rule (Stage Gating and Escalation, item 5).
 If the file does not exist, proceed normally.
 
 ### Write (session end)
@@ -456,7 +542,7 @@ read-modify-write of `design_state.json`:
 3. Upgrade `format_version` to `"1.5"` if absent or currently `"1.0"`, `"1.1"`, `"1.2"`, `"1.3"`, or `"1.4"`; preserve any higher version without downgrade.
 4. Merge your domain fields (below) into the top-level object.
 5. Confirm the terminal `history[]` entry for the final stage was written by the per-stage trace (Behaviour Rule 7); if not yet written (abrupt termination), append it now.
-6. Write to `design_state.tmp`, then rename to `design_state.json`.
+6. Write to a unique temp file (`design_state.<pid>.<uuid>.tmp`), then rename it to `design_state.json`. Hold an exclusive lock (e.g. flock on `design_state.json.lock`) from the read in step 1 until this rename completes, so that concurrent orchestrators cannot lose each other's updates. Every other write to `design_state.json` this file describes (per-stage `history[]` appends, gates) takes the same lock and temp-file path.
 Create the file and parent directory if they do not exist.
 
 Domain fields to merge:
@@ -478,7 +564,7 @@ History entry to append:
   "stage": "<final stage reached>",
   "decision": "proceed | loop_back | escalate | abandoned | await_approval",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "suggested_next_step": "proceed | loop_back_to:<stage> | retry_stage | escalate | abandon",
   "reason": "<one-sentence summary of outcome>",
@@ -494,9 +580,26 @@ order: (1) an explicit `--memory-root`, (2) the `$CHIP_DESIGN_MEMORY_ROOT` envir
 variable, (3) the central default
 `${XDG_DATA_HOME:-$HOME/.local/share}/chip-design-agents/digital/memory`, (4) the in-repo
 `memory/` seed as a last resort. Use the resolved absolute path as `<MEM>` for every memory
-read/write below — never the literal `memory/` directory. To print it, run the resolver:
-`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`. See the memory-keeper
-skill's "Memory Root Resolution" section.
+read/write below — never the literal `memory/` directory. Get it from the resolver,
+`memory_root.py`. The repo-relative path exists only in a checkout of this repository, so
+fall back to the Claude Code plugin cache, then to the copy every installer places in the
+user's data directory:
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory. See the memory-keeper skill's "Memory Root Resolution" section.
 
 
 Persistent tool-version and setup-config tracking under `<MEM>/infrastructure/`, following the

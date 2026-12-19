@@ -60,7 +60,7 @@ model: sonnet
 effort: high
 maxTurns: 50
 skills:
-  - digital-chip-design-agents:<new-domain>
+  - chip-design-<new-domain>:<new-domain>
 ---
 
 ## Stage Sequence
@@ -75,6 +75,13 @@ stage_1 → stage_2 → stage_3
 ## Behaviour Rules
 1. ...
 ```
+
+Reference a plugin's skills and agents by **plugin** name, never the marketplace name:
+Claude Code namespaces every component under the `name` in the plugin's `plugin.json`
+(`chip-design-<new-domain>:<new-domain>` for the skill,
+`chip-design-<new-domain>:<new-domain>-orchestrator` for the agent). A `skills:` entry that does
+not resolve is skipped with only a debug-log warning, so a wrong prefix fails silently.
+`tests/test_agent_contract.py::test_namespaced_references_resolve` checks every reference.
 
 4. Add the shared sections. Every orchestrator carries a set of guards word for word — run
    `--list` below to see which block goes where. They are not written by hand:
@@ -126,6 +133,18 @@ python3 -m pytest tests/ -q
 - `PATCH` (x.x.1) — fixes or clarifications within existing skills
 - `MINOR` (x.1.0) — new skill or orchestrator domain added
 - `MAJOR` (2.0.0) — breaking change to frontmatter schema or stage interface
+
+All 16 plugins share one version, the release version in `package.json`. Feature and fix PRs
+leave every version alone; only the release PR changes them, with one command:
+
+```bash
+python3 tools/set_version.py 1.11.0   # package.json, marketplace.json and all 16 plugin.json
+```
+
+Claude Code offers an installed plugin an update only when its `plugin.json` version changes,
+so the versions must be on master, not only in the published package. CI runs
+`python3 tools/set_version.py --check`, and the release workflow refuses a tag that does not
+match `package.json`. After the release PR merges, tag its merge commit `vX.Y.Z` and push the tag.
 
 ## Shared metadata in plugin.json
 

@@ -149,7 +149,7 @@ Shipped schema (replaces the old `recommendation` field):
   "stage": "<stage_name>",
   "status": "PASS | FAIL | WARN",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "qor": {},
   "issues": [{ "severity": "ERROR | WARN", "description": "...", "fix": "..." }],
   "suggested_next_step": "proceed | loop_back_to:<stage> | retry_stage | escalate | abandon",
@@ -181,8 +181,13 @@ Implemented: candidates persist to `architecture.candidates[]`. Synthesis, PD an
 `architecture.refinement_needed` plus `refinement_request` on an architecture-level gap,
 and the architecture orchestrator resumes at `perf_modelling` from the persisted
 candidates. The experience record carries `candidates_evaluated`,
-`winning_candidate_profile` and `refinement_of`. Remaining (V2): the pipeline-orchestrator
-does not auto-dispatch architecture on the flag. Original proposal below.
+`winning_candidate_profile` and `refinement_of`. #135 Phase 1: the pipeline-orchestrator
+claims the request, dispatches architecture, marks downstream sign-offs stale and stops at a
+`refinement_replay` approval. #150 (#135 Phase 2): once the user approves the replay, the
+pipeline-orchestrator runs the chain itself — RTL rework mode, then each invalidated domain in
+order, resumable across checkpoints and long PD/STA jobs — checks that the requester's
+constraint closed (escalating on divergence), and caps refinements with
+`max_arch_refinement_iterations`. Original proposal below.
 
 The architecture SKILL.md already mandates generating three candidates (conservative,
 balanced, aggressive) with a trade-off matrix. The gap is that candidates exist only
@@ -211,7 +216,7 @@ leverages the memory system already in place.
 Implemented in format_version 1.5: every `history[]` entry carries a `retry_strategy`
 (`regenerate | refine | escalate | none`) deterministically mapped from `failure_class` via the
 authoritative table in `plugins/meta/skills/pipeline-orchestration/SKILL.md` § Failure
-Classification & Retry Strategy. The mapping reuses the existing 10-value `failure_class` enum —
+Classification & Retry Strategy. The mapping reused the then 10-value `failure_class` enum (12 values since `input_setup` and `tool_missing` were added) —
 the four classes proposed below are reconciled as documented aliases (`invalid_rtl` →
 `tool_error`/regenerate, `verification_failure` → `functional`/refine, `interface_mismatch` →
 `connectivity`/refine, `incomplete_spec` → `spec_gap`/escalate). The pipeline-orchestrator

@@ -67,7 +67,7 @@ contract; these strict task checks do not enable or change the default flow.
 ## Invocation
 
 - **If invoked by a user** presenting a DFT task: immediately spawn the
-  `digital-chip-design-agents:dft-orchestrator` agent and pass the full user
+  `chip-design-dft:dft-orchestrator` agent and pass the full user
   request and any available context. Do not execute stages directly.
 - **If invoked by the `dft-orchestrator` mid-flow**: do not spawn a new agent.
   Treat this file as read-only — return the requested stage rules, sign-off
@@ -81,8 +81,24 @@ delegation and must never happen.
 `<MEM>` below is the resolved memory root, never the literal `memory/` directory.
 For strict tasks use Runtime Path Handoff. In non-strict mode: an
 explicit `--memory-root`, else `$CHIP_DESIGN_MEMORY_ROOT`, else the central default, else
-the in-repo seed (`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`
-prints it; the orchestrator's `## Memory` section is authoritative).
+the in-repo seed. Resolve it first with the resolver, `memory_root.py` (where the
+orchestrator is loaded, its `## Memory` section is authoritative and says the same):
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory.
 
 Before executing or advising on **any** stage, read the following files if they exist:
 
@@ -125,7 +141,9 @@ chip meets quality targets (fault coverage and DPPM).
    thumb only when nothing is specified; balance test time vs routing. Record which source the
    count came from
 3. Chain length balance: ±5% of target length across all chains
-4. Compression: EDT/OPMISR for designs > 1M FFs to reduce ATE test time
+4. Compression: decide EDT/OPMISR from the ATE budget — use it when uncompressed test time or
+   pattern memory exceeds the budget; with no budget given, plan it above 100K flip-flops.
+   `scan_insertion` inserts what this stage decides
 5. MBIST: one controller per memory group (same width/depth class)
 6. JTAG: IEEE 1149.1 TAP controller; boundary scan for all IO pins
 7. At-speed test: launch-on-capture (LOC) or launch-on-shift (LOS) — agree with test team
@@ -175,13 +193,84 @@ one that needs an RTL change is handed back to the RTL flow — do not edit the 
 
 ---
 
+## Stage: bist_insertion
+
+### MBIST Rules
+1. One MBIST controller per memory group (same width/depth class)
+2. March algorithm: MATS+, March-C, or as required by quality spec
+3. Memory isolation: memories disconnected from logic during BIST
+4. Power: verify IR drop with all memories running BIST simultaneously
+5. Access: via JTAG TAP or dedicated BIST port
+6. Prove detection per fault class, not by a passing run. Inject each fault class the
+   algorithm claims (stuck-at per bit and per address bit, transition, coupling, write-mask /
+   byte-enable stuck, address decoder) into the memory simulation model, and check every run
+   against an independent golden model of the expected verdict. Report detected/injected per
+   class. A BIST that passes the fault-free memory proves only that it does not false-fail
+7. Run fault proofs on the full address space. Generated MBIST patterns often default to a
+   reduced address count to cut simulation time (Tessent: `reduced_address_count` on); a
+   fault proof run that way misses faults outside the reduced range
+8. When comparing a tool-generated MBIST against an existing in-house one, compare on the same
+   memories and fault list: faults detected per class, test cycles per algorithm, and area.
+   Count cycles the same way for both: a tool controller can test each logical port as a
+   separate pass, which multiplies its cycle count for a multi-port memory
+
+### LBIST Rules (if required)
+1. STUMPS architecture: PRPG + MISR + scan chains
+2. Alias probability: target < 1e-10
+3. LBIST clock: separate from functional clock (usually divided)
+
+### QoR Metrics to Evaluate
+- MBIST: all memory instances covered
+- MBIST fault coverage: ≥ `design_state.constraints.dft.mbist_coverage_pct`% (default: 99%)
+- BIST power: within IR drop budget during test
+- LBIST alias probability: within target (if applicable)
+
+### Output Required
+- BIST-inserted netlist
+- BIST controller connection report
+- MBIST fault coverage report
+- BIST power estimate
+
+---
+
+## Stage: jtag_setup
+
+### Domain Rules
+1. TAP pins: TCK, TMS, TDI, TDO, TRST_N — dedicated pads required
+2. Boundary scan cells: all digital IO pins must have BSR cells
+3. Mandatory instructions: BYPASS, IDCODE, SAMPLE/PRELOAD, EXTEST
+4. IDCODE register: 32-bit, unique per device, per IEEE 1149.1
+5. TAP: accessible when core is in reset
+6. Security: JTAG lockout mechanism for production (OTP/fuse based)
+
+### QoR Metrics to Evaluate
+- TAP DRC: all required instructions implemented
+- Boundary scan chain: all IOs included
+- JTAG connectivity simulation: passes
+- IDCODE: unique and correctly formatted
+
+### Output Required
+- JTAG-inserted netlist
+- BSDL file
+- TAP connectivity report
+
+---
+
 ## Stage: scan_insertion
+
+This stage runs after `bist_insertion` and `jtag_setup`, on the netlist that already holds the
+MBIST controllers and the TAP, so every flop that will be signed off is either on a chain or
+excluded by decision.
 
 ### Domain Rules
 1. Replace all standard FFs with scan-equivalent cells (SDFF, SDFFRQ, etc.)
-2. Exclude from scan: memory-mapped registers, MBIST controllers, JTAG cells
+2. Exclude from scan only flops an architecture decision keeps off the chains: MBIST
+   controllers and the TAP/boundary-scan cells, which their own access mechanisms test.
+   Control and status registers (memory-mapped registers) are ordinary flops and stay on the
+   chains — excluding them only cuts coverage
 3. Do not place scan in: clock gating enables, async set/reset paths (without care cells)
-4. EDT compression: insert compressor/decompressor for > 100K FFs
+4. EDT compression: insert the compressor/decompressor when `dft_architecture` chose
+   compression (rule 4 there)
 5. Lockup latches: insert between chains crossing clock domain boundaries
 6. Scan re-ordering: minimise routing wirelength (use placement-aware reorder)
 7. Test points: add controllability/observability points for low-coverage nets
@@ -256,79 +345,17 @@ one that needs an RTL change is handed back to the RTL flow — do not edit the 
 
 ---
 
-## Stage: bist_insertion
-
-### MBIST Rules
-1. One MBIST controller per memory group (same width/depth class)
-2. March algorithm: MATS+, March-C, or as required by quality spec
-3. Memory isolation: memories disconnected from logic during BIST
-4. Power: verify IR drop with all memories running BIST simultaneously
-5. Access: via JTAG TAP or dedicated BIST port
-6. Prove detection per fault class, not by a passing run. Inject each fault class the
-   algorithm claims (stuck-at per bit and per address bit, transition, coupling, write-mask /
-   byte-enable stuck, address decoder) into the memory simulation model, and check every run
-   against an independent golden model of the expected verdict. Report detected/injected per
-   class. A BIST that passes the fault-free memory proves only that it does not false-fail
-7. Run fault proofs on the full address space. Generated MBIST patterns often default to a
-   reduced address count to cut simulation time (Tessent: `reduced_address_count` on); a
-   fault proof run that way misses faults outside the reduced range
-8. When comparing a tool-generated MBIST against an existing in-house one, compare on the same
-   memories and fault list: faults detected per class, test cycles per algorithm, and area.
-   Count cycles the same way for both: a tool controller can test each logical port as a
-   separate pass, which multiplies its cycle count for a multi-port memory
-
-### LBIST Rules (if required)
-1. STUMPS architecture: PRPG + MISR + scan chains
-2. Alias probability: target < 1e-10
-3. LBIST clock: separate from functional clock (usually divided)
-
-### QoR Metrics to Evaluate
-- MBIST: all memory instances covered
-- MBIST fault coverage: ≥ `design_state.constraints.dft.mbist_coverage_pct`% (default: 99%)
-- BIST power: within IR drop budget during test
-- LBIST alias probability: within target (if applicable)
-
-### Output Required
-- BIST-inserted netlist
-- BIST controller connection report
-- MBIST fault coverage report
-- BIST power estimate
-
----
-
-## Stage: jtag_setup
-
-### Domain Rules
-1. TAP pins: TCK, TMS, TDI, TDO, TRST_N — dedicated pads required
-2. Boundary scan cells: all digital IO pins must have BSR cells
-3. Mandatory instructions: BYPASS, IDCODE, SAMPLE/PRELOAD, EXTEST
-4. IDCODE register: 32-bit, unique per device, per IEEE 1149.1
-5. TAP: accessible when core is in reset
-6. Security: JTAG lockout mechanism for production (OTP/fuse based)
-
-### QoR Metrics to Evaluate
-- TAP DRC: all required instructions implemented
-- Boundary scan chain: all IOs included
-- JTAG connectivity simulation: passes
-- IDCODE: unique and correctly formatted
-
-### Output Required
-- JTAG-inserted netlist
-- BSDL file
-- TAP connectivity report
-
----
-
 ## Stage: dft_signoff
 
 ### Sign-off Checklist
 - [ ] Scan DRC: 0 errors
 - [ ] SAF coverage: ≥ `design_state.constraints.dft.saf_coverage_pct`% (default: 99%)
 - [ ] Transition coverage: ≥ `design_state.constraints.dft.transition_coverage_pct`% (default: 95%)
-- [ ] Good-machine simulation: 0 failures
+- [ ] Good-machine simulation: 0 failures on the full pattern set; negative control failed as expected
+- [ ] Patterns and coverage generated on the final DFT netlist (no change after `atpg`)
 - [ ] MBIST: all memories covered; coverage ≥ `design_state.constraints.dft.mbist_coverage_pct`% (default: 99%)
 - [ ] JTAG: BSDL generated and verified
-- [ ] DFT netlist: LEC vs pre-DFT netlist EQUIVALENT
+- [ ] DFT netlist: LEC vs pre-DFT netlist (functional mode) — 0 non-equivalent, 0 aborted, 0 unmatched
 
 ### Output Required
 - DFT sign-off report

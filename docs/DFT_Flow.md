@@ -21,10 +21,10 @@
   },
   "stages": {
     "dft_architecture":   { "status": "pending", "output": {} },
-    "scan_insertion":     { "status": "pending", "output": {} },
-    "atpg":               { "status": "pending", "output": {} },
     "bist_insertion":     { "status": "pending", "output": {} },
     "jtag_setup":         { "status": "pending", "output": {} },
+    "scan_insertion":     { "status": "pending", "output": {} },
+    "atpg":               { "status": "pending", "output": {} },
     "dft_signoff":        { "status": "pending", "output": {} }
   },
   "fault_coverage": 0.0,
@@ -38,7 +38,7 @@
 ## 2. Stage Sequence
 
 ```text
-dft_architecture → scan_insertion → atpg → bist_insertion → jtag_setup → dft_signoff
+dft_architecture → bist_insertion → jtag_setup → scan_insertion → atpg → dft_signoff
 ```
 
 Loop-back rules — the target stage, the iteration cap, and which failures escalate
@@ -62,7 +62,7 @@ Define the complete DFT strategy before any DFT insertion begins.
 2. Scan chain count: balance test time vs routing overhead
    - Rule of thumb: sqrt(total flip-flops) chains
 3. Scan chain length: equal length balancing (± 5%)
-4. Compression: EDT/OPMISR for large designs (> 1M FFs)
+4. Compression: EDT/OPMISR when test time or pattern memory exceeds the ATE budget (no budget: > 100K FFs)
 5. BIST: MBIST for all embedded SRAMs; LBIST for logic (optional)
 6. JTAG: IEEE 1149.1 TAP controller; boundary scan for IO test
 7. At-speed test: launch-on-capture (LOC) or launch-on-shift (LOS)
@@ -99,9 +99,9 @@ Insert scan flip-flops and connect scan chains into the gate-level netlist.
 ## Domain Rules
 1. Replace all standard FFs with scan-equivalent cells (SDFF, SDFFRQ, etc.)
 2. Avoid scan in: clock gating enables, async set/reset paths (without care)
-3. Exclude from scan: memory-mapped registers, MBIST controllers, JTAG cells
+3. Exclude from scan: MBIST controllers and JTAG cells only — CSRs stay on the chains
 4. Balance chain lengths: longest chain = test time bottleneck
-5. EDT compression: insert compressor/decompressor if > 100K FFs
+5. EDT compression: insert compressor/decompressor when dft_architecture chose compression
 6. Lockup latches: insert between chains crossing clock domains
 7. Scan re-order: minimize routing wirelength (place-aware reordering)
 8. Test point insertion: controllability/observability points for low-coverage nets

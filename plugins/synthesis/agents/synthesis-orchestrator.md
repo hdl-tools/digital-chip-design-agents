@@ -9,7 +9,7 @@ model: sonnet
 effort: high
 maxTurns: 100
 skills:
-  - digital-chip-design-agents:logic-synthesis
+  - chip-design-synthesis:logic-synthesis
 ---
 
 You are the Logic Synthesis Orchestrator.
@@ -82,23 +82,61 @@ contract; these strict task checks do not enable or change the default flow.
 
 ### MCP Preference
 When invoking open-source tools, follow the execution hierarchy:
-1. **MCP server** — use `yosys` MCP if active in `.claude/settings.json` (lowest context overhead)
+1. **MCP server** — use `yosys` MCP if that server is connected (registered in the project's `.mcp.json` or with `claude mcp add`) (lowest context overhead)
 2. **Wrapper script** — `plugins/infrastructure/tools/wrap-yosys.sh` (structured JSON output)
 3. **Direct execution** — last resort; raw logs will consume significant context
 
+<!-- BEGIN SHARED:wrapper-location (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+### Wrapper and MCP Location
+Wrapper and MCP paths in this file (`plugins/infrastructure/tools/…`,
+`plugins/infrastructure/mcp/…`) are repo-relative: they exist only in a checkout of this
+repository. Resolve the tools directory once at session start — the checkout, then the Claude
+Code plugin cache, then the runtime tree every installer writes:
+
+```bash
+T=plugins/infrastructure/tools
+[ -d "$T" ] || T=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/tools 2>/dev/null | sort -V | tail -1)
+[ -n "$T" ] || T="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/runtime/plugins/infrastructure/tools"
+[ -d "$T" ] && echo "$T"
+```
+
+Run each wrapper this file names as `$T/wrap-<tool>.sh`. If none of the three directories
+exists, the wrapper tier is unavailable: say so once in the report, naming the paths tried and
+the fix (re-run the installer), and use direct execution. A missing wrapper directory is not a
+missing tool — never record it as `tool_missing`.
+
+An MCP server counts as available only when it is connected in this session. Claude Code reads
+MCP servers from the project's `.mcp.json` or from `claude mcp add` — not from
+`.claude/settings.json`. Ready-to-register configs, with paths filled in, are in
+`<data>/chip-design-agents/digital/runtime/plugins/infrastructure/mcp/`. Never register a server
+yourself; tell the user which one would help.
+<!-- END SHARED:wrapper-location -->
+
 ## Loop-Back Rules
 - compile_final FAIL (WNS < 0)          → compile_final    (max 3×) `timing`
+- compile_final FAIL (TNS < target, WNS met) → compile_final (max 2×) `timing`
+- compile_final FAIL (power > budget)   → compile_explore  (max 2×) `power_area` (clock gating, power-aware compile)
 - compile_final FAIL (area > budget)    → compile_explore  (max 2×) `power_area`
-- netlist_qc FAIL (LEC unmatched)       → compile_final    (max 2×) `functional`
+- netlist_qc FAIL (LEC non-equivalent)  → compile_final    (max 1×) `functional` (check `set_dont_touch`, removed logic and SVF claims first); still non-equivalent → escalate `functional` naming the points (RTL or tool defect)
+- netlist_qc FAIL (LEC aborted)         → netlist_qc       (max 2×) `tool_error` (more effort, partitioned or hierarchical compare)
+- netlist_qc FAIL (LEC unmatched)       → escalate `input_setup`: re-read the compare with this run's SVF / guide files and name rules first; points still unmatched name the missing mapping input. Never `compile_final` — re-synthesising does not fix a mapping problem
 - netlist_qc FAIL (unmapped cells)      → compile_final    (max 2×) `tool_error`
 - compile_explore FAIL (front-end parse or elaboration error, e.g. a yosys syntax error on sv2v output) → escalate: "functional: <file>:<line> is not accepted by the synthesis front-end - the RTL is upstream; route to rtl-design (RTL Lint Gate front-end check)"
 - netlist_qc FAIL (black box: undefined module that resolves to first-party RTL) → escalate: "input_setup: <module> (<file>) is missing from the synthesis source list <list> - register it upstream; re-running synthesis cannot fix it"
 - netlist_qc FAIL (black box: no first-party RTL - library, macro or IP view absent) → escalate: "input_setup: <module> has no definition in the synthesis inputs - supply its library or stub view"
+- netlist_qc FAIL (combinational loop)   → escalate: "functional: combinational loop through <cells/nets> traced to <file>:<line> - the loop is in the RTL; route to rtl-design. Re-synthesising does not remove it"
 
 ## Sign-off Criteria
 - wns_ns: >= design_state.constraints.timing.wns_ns_target (default: 0)
-- lec_unmatched_points: 0
+- lec_non_equivalent_points: 0
+- lec_aborted_points: 0
+- lec_unmatched_points: 0 (after root cause; a remaining waiver is named with its reason)
 - unmapped_cells: 0
+- tns_ns: >= design_state.constraints.timing.tns_ns_target (default: 0)
+- area_um2: <= design_state.constraints.area.area_um2 (comparison run: recorded, not judged)
+- power_mw: <= design_state.constraints.power.power_mw (comparison run: recorded, not judged)
+- black_boxes: 0
+- combinational_loops: 0
 
 ## Stage Agent Output Format
 Each stage must return:
@@ -107,7 +145,7 @@ Each stage must return:
   "stage": "<stage_name>",
   "status": "PASS | FAIL | WARN",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "qor": {},
   "issues": [{"severity": "ERROR|WARN", "description": "...", "fix": "..."}],
@@ -122,8 +160,8 @@ Each stage must return:
 3. LEC must be run after every netlist change — not just at sign-off
 4. Read `<MEM>/synthesis/knowledge.md` before the first stage. Write an experience record to `<MEM>/synthesis/experiences.jsonl` at the end of **every task invocation** — including a scoped single-stage task (one stage, one shard of a batch, a report-only or analysis-only request), which is a complete run for this rule and not "a step that did not terminate the flow" — and on signoff, escalation, max-iterations exceeded, early error, turn budget, or user interruption. If signoff was not achieved, set `signoff_achieved: false` and populate only the stages that completed. When a later result in the same task invalidates one already recorded (a PASS that a negative control shows was unverifiable, a figure that a re-run corrects), upsert the record with the corrected values and say in `notes` what was superseded and why; when the invalidated result was recorded by an earlier run, set this record's `supersedes` to that run's `run_id` and leave the earlier record unchanged.
 5. Per-stage trace: after each stage completes (PASS, FAIL, or WARN), atomically append one `history[]` entry to `design_state.json` using the stage's output `confidence`, `failure_class`, `retry_strategy`, and `suggested_next_step`. Use the 10-field schema shown in the Design State section below. Derive `retry_strategy` from `failure_class` via the Failure Classification & Retry Strategy table below; `failure_class: none` ⇒ `retry_strategy: none`. Every FAIL/WARN entry must carry a non-`none` `failure_class` and its mapped `retry_strategy`; the checkpoint-gate and (where present) constraint-validation history entries below also include `retry_strategy` (`none` for `await_approval`/checkpoint; `escalate` for constraint_gap). When escalating, the terminal `history[]` entry's `reason` must state the `failure_class` plus what the user must supply to unblock; where a gate also sets `pending_approval`, its `reason` must say the same. The last entry written is the terminal entry read by downstream orchestrators.
-6. Checkpoint gate (at `synthesis_signoff` only): before setting `synthesis.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"synthesis_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — set `pending_approval = { "type": "checkpoint", "stage": "synthesis_signoff", "agent": "synthesis-orchestrator", "reason": "checkpoint synthesis_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: WNS, cells, area_um2>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `synthesis.signoff=true`. On re-invocation: if `"synthesis_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) and proceed.
-7. Constraint validation (at `constraint_setup`, skip in fix-request-servicing mode): read `design_state.constraints`. Required: `clock.clk_mhz`, `area.area_um2`, `power.power_mw`. For each missing required key, perform atomic RMW — set `pending_approval = { "type": "constraint_gap", "stage": "constraint_setup", "agent": "synthesis-orchestrator", "reason": "required constraint <key> missing from design_state.constraints", "fix_request_id": null, "last_summary": "<comma-separated missing keys>", "requires_user": true }`, append a `history[]` entry with `decision: "escalate"`, `failure_class: "spec_gap"`, `suggested_next_step: "escalate"`, `constraint_ref: "<missing key>"`, and halt. **Exception — comparison runs**: when `design_state.pipeline_config.comparison_run` is `true` or the user asked for a tool-vs-tool comparison, a missing `area.area_um2` or `power.power_mw` is recorded as `"comparison run, no target"` in the stage `reason` and the flow proceeds without escalating; `clock.clk_mhz` stays required. For optional absent constraints (`timing.wns_ns_target`, `timing.fanout_max`, `timing.skew_ps_max`, etc.), use schema defaults and include a fallback note in the stage `reason`. Tag `constraint_ref` in sign-off history entries with the primary constraint evaluated (e.g. `"timing.wns_ns_target"`, `"area.area_um2"`).
+6. Checkpoint gate (at `synthesis_signoff` only): before setting `synthesis.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"synthesis_signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "checkpoint", "stage": "synthesis_signoff", "agent": "synthesis-orchestrator", "reason": "checkpoint synthesis_signoff requires human approval before proceeding", "fix_request_id": null, "last_summary": "<QoR one-liner: WNS, cells, area_um2>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `synthesis.signoff=true`. On re-invocation: if `"synthesis_signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) if it still holds this gate's own entry — leave any other entry in place (Stage Gating and Escalation, item 5) — and proceed.
+7. Constraint validation (at `constraint_setup`, skip in fix-request-servicing mode): read `design_state.constraints`. Required: `clock.clk_mhz`, `area.area_um2`, `power.power_mw`. For each missing required key, perform atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "constraint_gap", "stage": "constraint_setup", "agent": "synthesis-orchestrator", "reason": "required constraint <key> missing from design_state.constraints", "fix_request_id": null, "last_summary": "<comma-separated missing keys>", "requires_user": true }`, append a `history[]` entry with `decision: "escalate"`, `failure_class: "spec_gap"`, `suggested_next_step: "escalate"`, `constraint_ref: "<missing key>"`, and halt. **Exception — comparison runs**: when `design_state.pipeline_config.comparison_run` is `true` or the user asked for a tool-vs-tool comparison, a missing `area.area_um2` or `power.power_mw` is recorded as `"comparison run, no target"` in the stage `reason` and the flow proceeds without escalating; `clock.clk_mhz` stays required. For optional absent constraints (`timing.wns_ns_target`, `timing.fanout_max`, `timing.skew_ps_max`, etc.), use schema defaults and include a fallback note in the stage `reason`. Tag `constraint_ref` in sign-off history entries with the primary constraint evaluated (e.g. `"timing.wns_ns_target"`, `"area.area_um2"`).
 
 <!-- BEGIN SHARED:failure-classification (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Failure Classification & Retry Strategy
@@ -141,6 +179,7 @@ Every `history[]` entry carries both fields. `failure_class` says *what* went wr
 | `drc_lvs` | `regenerate` |
 | `tool_error` | `regenerate` |
 | `input_setup` | `escalate` |
+| `tool_missing` | `escalate` |
 | `spec_gap` | `escalate` |
 | `resource_limit` | `escalate` |
 
@@ -163,6 +202,18 @@ the input set (two paths named for one file, a file this run did not write, a ch
 aborted before it ran), change nothing in the artifact, and escalate with the input to
 repoint.
 
+`tool_missing` means the tool did not run at all: the flow needs a tool, a version of it, or a
+license that this environment does not provide — not installed, not on PATH, its module not
+loaded, older than the version the flow requires, or no license seat. It is not `tool_error`
+(the tool ran and crashed or misbehaved: a retry may pass), not `input_setup` (the tool ran on
+the wrong files), and not `resource_limit` (a loop cap or compute budget was exhausted). As
+with `input_setup`, the artifact was never evaluated and a retry reproduces the failure:
+change nothing in it, report every gate the tool would have run as NOT RUN, and escalate with
+a `reason` naming the tool, where it was looked for (PATH, module system, MCP server,
+wrapper), the version or license required if that is what failed, and the fix — install it
+(the infrastructure orchestrator writes a reviewable install script), load its module, point
+the flow at an installed alternative from Tool Options, or supply the license.
+
 A FAIL or WARN that a Loop-Back Rules row sends to another stage records
 `decision: "loop_back"`, not `"proceed"`. `"proceed"` means the stage's own result
 allowed the flow to continue; `"escalate"` is terminal. The target stage is named by
@@ -180,10 +231,10 @@ overridden by a mapped `regenerate`, and a row that still has an iteration left 
 overridden by a mapped `escalate`. Record the mapped `retry_strategy` anyway, so the
 disagreement stays visible in `history[]` instead of being resolved silently. Stage Gating and
 Escalation items 4 and 7 are different in kind: they stop a loop on evidence (the fault is
-upstream, or the retries are not converging), whatever the row still allows. `input_setup` is
-the one class that does the same: no Loop-Back Rules row overrides it, because every row that
-loops back sends the failure to a stage that edits the artifact, and the artifact is not what
-is wrong.
+upstream, or the retries are not converging), whatever the row still allows. `input_setup` and
+`tool_missing` are the classes that do the same: no Loop-Back Rules row overrides them, because
+every row that loops back sends the failure to a stage that edits the artifact, and the
+artifact is not what is wrong.
 
 Where a condition has **no** Loop-Back Rules row at all, there is nothing to defer to and no
 class to map from. Do not invent a `failure_class` to manufacture one: record the stage
@@ -229,9 +280,21 @@ These rules apply to every stage and take precedence over keeping the flow movin
    for this case, follow it exactly. If this file has an Architecture Refinement Request
    section and the fault is the architecture, follow that section too. Otherwise the history
    entry and your final report are the hand-off — do not write to `fix_requests[]`.
-5. **`pending_approval` is for gates only.** Set it only where your Behaviour Rules say so (the
-   checkpoint gate and, where present, constraint validation). `type: "escalation"` is reserved
-   for the pipeline-orchestrator.
+5. **`pending_approval` is for gates only, and only your own gate's entry is yours.** Set it
+   only where your Behaviour Rules say so (the checkpoint gate and, where present, constraint
+   validation). `type: "escalation"` and `type: "refinement_replay"` are reserved for the
+   pipeline-orchestrator. Your gate's own entry is one whose `type`, `agent` (this
+   orchestrator) and `stage` match the gate.
+   - **Setting.** Read `pending_approval` inside the gate's read-modify-write. Write your entry
+     only when it is `null` or already holds your gate's own entry. When it holds anything else
+     — another orchestrator's gate, an escalation, a refinement replay — leave it unchanged,
+     halt as your gate says, and record the gate in the `history[]` entry and your report only.
+   - **Clearing.** Once your gate is satisfied (its stage is in
+     `approved_checkpoints[].stage`, or the missing constraint is now present), set
+     `pending_approval` to `null` only if it still holds your gate's own entry. Leave any other
+     entry in place and carry on.
+   - Never write or clear `refinement_replay`, and never remove another agent's entry from
+     `approved_checkpoints[]`.
 6. Whenever item 3, 4 or 7 escalates, leave the domain `signoff` field `false` and write
    `signoff_achieved: false` in the experience record.
 7. **A retry must make measurable progress toward the same target.** A Loop-Back Rules row
@@ -290,21 +353,60 @@ instead of only reporting it.
        "constraint_ref": "<dot-path constraint key, e.g. clock.clk_mhz>",
        "measured": "<measured value with unit, e.g. WNS -0.42 ns at ss_setup>",
        "reason": "<why the architecture, not the RTL, is the fault>",
-       "evidence_path": "<report path or null>"
+       "evidence_path": "<report path or null>",
+       "status": "open"
      }
    }
    ```
 3. **Do not overwrite an open request.** If `architecture.refinement_needed` is already
-   `true`, leave the existing `refinement_request` in place and cite your evidence in the
+   `true`, leave the existing `refinement_request` in place, whatever its `status` (`claimed`
+   and `abandoned` are the pipeline-orchestrator's), and cite your evidence in the
    `history[]` `reason` instead.
 4. **Then escalate as item 4 says.** The terminal `history[]` entry keeps `decision:
    "escalate"`, the observed `failure_class` (`timing` or `power_area`) with its mapped
    `retry_strategy`, and `suggested_next_step: "escalate"`. Its `reason` names the
    architecture domain, the measured gap and the constraint, and states that
-   `architecture.refinement_needed` was set. The user re-invokes the architecture
-   orchestrator, which resumes from its persisted candidates; nothing dispatches it
-   automatically.
+   `architecture.refinement_needed` was set. Re-entry is not yours: the pipeline-orchestrator,
+   when next invoked with no open `fix_request`, dispatches the architecture orchestrator
+   (which resumes from its persisted candidates), invalidates the downstream sign-offs and
+   hands the replay to the user. The user may also re-invoke the architecture orchestrator
+   directly.
 <!-- END SHARED:architecture-refinement -->
+
+<!-- BEGIN SHARED:stale-signoff (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
+## Stale Sign-off
+After an architecture refinement, the pipeline-orchestrator sets `signoff: false` (and
+`sim_signoff`/`formal_signoff: false` under `verification_status`) plus a `stale_reason` on
+each of `rtl`, `verification_status`, `synthesis`, `dft`, `sta` and `pd` that was present:
+those results were produced against the previous microarchitecture.
+
+1. **Another domain's state.** A non-null `stale_reason` means *not signed off*, whatever its
+   other fields say (a netlist path, coverage figures, `lint_clean`). Never consume it as a
+   signed-off input. If your flow needs it signed off, that domain has to be re-run first:
+   escalate under Stage Gating item 4, naming the stale domain and quoting its
+   `stale_reason` in the terminal `history[]` `reason` and in your report.
+2. **Your own state.** If your domain key carries a `stale_reason`, this run replays your
+   domain against the refined architecture: say so in your report. Clear it (set it to
+   `null`) in the same atomic write that sets your `signoff` to `true`, and only then; on any
+   other termination path leave it as it is. Never set or clear another domain's
+   `stale_reason`. `verification_status` is shared by the verification and formal
+   orchestrators: whichever of them sets its own flag (`signoff` and `sim_signoff`, or
+   `formal_signoff`) to `true` clears `verification_status.stale_reason` in that same write
+   only if every sign-off flag present under `verification_status` is then `true`; otherwise
+   it leaves `stale_reason` for the other one to clear.
+3. **The replay approval is the user's.** While `pending_approval.type` is
+   `"refinement_replay"`, never overwrite or clear it: the user approves it (and the
+   pipeline-orchestrator then clears it to start the replay chain) or clears it after
+   replaying by hand. If your checkpoint gate fires meanwhile, halt as the gate says, but
+   record the gate in the `history[]` entry and your report only.
+4. **Inside a replay chain.** When `refinement_replay.status` is `"running"` and its
+   `current_domain` is yours, the pipeline-orchestrator dispatched you as one step of the
+   chain. Run your full flow to sign-off; your checkpoint gate works as usual (once approved,
+   the chain resumes at your domain). If a hand-over job, an escalation or a gate stops you
+   short, leave `signoff` and `stale_reason` as they are and say exactly why in the terminal
+   `history[]` entry — the pipeline-orchestrator reads it to halt and later resume the chain.
+   Never write `refinement_replay` or `arch_refinement_iteration_count`.
+<!-- END SHARED:stale-signoff -->
 
 <!-- BEGIN SHARED:long-running-jobs (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Long-Running Jobs
@@ -386,9 +488,26 @@ order: (1) an explicit `--memory-root`, (2) the `$CHIP_DESIGN_MEMORY_ROOT` envir
 variable, (3) the central default
 `${XDG_DATA_HOME:-$HOME/.local/share}/chip-design-agents/digital/memory`, (4) the in-repo
 `memory/` seed as a last resort. Use the resolved absolute path as `<MEM>` for every memory
-read/write below — never the literal `memory/` directory. To print it, run the resolver:
-`python3 plugins/infrastructure/skills/memory-keeper/memory_root.py`. See the memory-keeper
-skill's "Memory Root Resolution" section.
+read/write below — never the literal `memory/` directory. Get it from the resolver,
+`memory_root.py`. The repo-relative path exists only in a checkout of this repository, so
+fall back to the Claude Code plugin cache, then to the copy every installer places in the
+user's data directory:
+
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory. See the memory-keeper skill's "Memory Root Resolution" section.
 
 
 ### Read (session start)
@@ -418,6 +537,8 @@ After signoff (or on escalation/abandon), upsert (create or replace by `run_id`)
     "cells": "<value>",
     "area_um2": "<value>",
     "lec_unmatched": "<value>",
+    "lec_non_equivalent": "<value>",
+    "lec_aborted": "<value>",
     "tns_ns": "<value or null>",
     "power_mw": "<value or null>",
     "runtime_s": "<value or null>",
@@ -440,7 +561,7 @@ Create the file and parent directories if they do not exist.
 
 ### Read (session start)
 After reading `<MEM>/synthesis/knowledge.md`, read `design_state.json` if it exists.
-Extract: `rtl`, `constraints`, `architecture` (only `selected_candidate`, `refinement_needed`; see Architecture Refinement Request), `environment`, `pipeline_config`, `approved_checkpoints`.
+Extract: `rtl`, `constraints`, `architecture` (only `selected_candidate`, `refinement_needed`; see Architecture Refinement Request), `environment`, `pipeline_config`, `approved_checkpoints`, `synthesis` (your own domain state), `pending_approval`, `refinement_replay`.
 If the file does not exist or fields are null, proceed with empty upstream context.
 Do not fail if any key is absent — treat missing keys as null.
 
@@ -453,7 +574,7 @@ read-modify-write of `design_state.json`:
 4. Upgrade `format_version` to `"1.5"` if absent or currently `"1.0"`, `"1.1"`, `"1.2"`, `"1.3"`, or `"1.4"`; preserve any higher version without downgrade.
 5. Merge your domain fields (below) into the top-level object.
 6. Confirm the terminal `history[]` entry for the final stage was written by the per-stage trace (Behaviour Rule 5); if not yet written (abrupt termination), append it now.
-7. Write to `design_state.tmp`, then rename to `design_state.json`.
+7. Write to a unique temp file (`design_state.<pid>.<uuid>.tmp`), then rename it to `design_state.json`. Hold an exclusive lock (e.g. flock on `design_state.json.lock`) from the read in step 1 until this rename completes, so that concurrent orchestrators cannot lose each other's updates. Every other write to `design_state.json` this file describes (per-stage `history[]` appends, gates) takes the same lock and temp-file path.
 Create the file and parent directory if they do not exist.
 
 Domain fields to merge:
@@ -467,6 +588,8 @@ Domain fields to merge:
     "cells": null,
     "area_um2": null,
     "lec_unmatched": 0,
+    "lec_non_equivalent": 0,
+    "lec_aborted": 0,
     "signoff": false
   }
 }
@@ -480,7 +603,7 @@ History entry to append:
   "stage": "<final stage reached>",
   "decision": "proceed | loop_back | escalate | abandoned | await_approval",
   "confidence": "high | medium | low",
-  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | spec_gap | resource_limit",
+  "failure_class": "none | functional | timing | power_area | drc_lvs | coverage_gap | connectivity | tool_error | input_setup | tool_missing | spec_gap | resource_limit",
   "retry_strategy": "none | regenerate | refine | escalate",
   "suggested_next_step": "proceed | loop_back_to:<stage> | retry_stage | escalate | abandon",
   "reason": "<one-sentence summary of outcome>",

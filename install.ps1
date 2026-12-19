@@ -10,7 +10,7 @@
 #   .\install.ps1 -IDE opencode             # OpenCode (opencode.json in cwd)
 #   .\install.ps1 -IDE opencode -Global     # OpenCode global (~\.config\opencode\)
 #   .\install.ps1 -IDE codex                # OpenAI Codex CLI (AGENTS.md in cwd)
-#   .\install.ps1 -IDE codex -Global        # OpenAI Codex CLI global (~\.codex\instructions.md)
+#   .\install.ps1 -IDE codex -Global        # OpenAI Codex CLI global (~\.codex\AGENTS.md)
 #   .\install.ps1 -IDE all                  # Claude Code + all four other IDEs (copilot, gemini, opencode, codex)
 #
 # With no -IDE the script detects which of the five supported agents
@@ -120,6 +120,9 @@ function Test-AgentInstalled {
 
 # Where each target writes, so the confirmation shows repo vs $HOME vs config dir.
 # Mirrors bin/detect.mjs and the per-IDE install blocks below.
+# Codex reads its global instructions from $CODEX_HOME/AGENTS.md (default ~\.codex).
+$CodexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE ".codex" }
+
 function Get-AgentDestination {
     param([string]$Id)
     switch ($Id) {
@@ -127,7 +130,7 @@ function Get-AgentDestination {
             $cdir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }
             return "$cdir (global plugin cache)"
         }
-        "codex"    { if ($Global) { return (Join-Path $env:USERPROFILE ".codex\instructions.md") } else { return (Join-Path (Get-Location).Path "AGENTS.md") } }
+        "codex"    { if ($Global) { return (Join-Path $CodexHome "AGENTS.md") } else { return (Join-Path (Get-Location).Path "AGENTS.md") } }
         "opencode" { if ($Global) { return (Join-Path $env:USERPROFILE ".config\opencode\config.json") } else { return (Join-Path (Get-Location).Path "opencode.json") } }
         "gemini"   { if ($Global) { return (Join-Path $env:USERPROFILE "GEMINI.md") } else { return (Join-Path (Get-Location).Path "GEMINI.md") } }
         "copilot"  { return (Join-Path (Get-Location).Path ".github") }
@@ -227,6 +230,14 @@ if ($Sel.ContainsKey("claude")) {
         Copy-Item (Join-Path $Src "agents")         $Dest -Recurse -Force
         Copy-Item (Join-Path $Src "skills")         $Dest -Recurse -Force
         Copy-Item (Join-Path $Src ".claude-plugin") $Dest -Recurse -Force
+        # Wrappers and MCP servers (infrastructure only): agents look for them here
+        # after a checkout, before the data-dir runtime tree.
+        foreach ($Sub in @("tools", "mcp")) {
+            $From = Join-Path $Src $Sub
+            if (Test-Path $From) { Copy-Item $From $Dest -Recurse -Force }
+        }
+        Get-ChildItem $Dest -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+            Remove-Item -Recurse -Force
 
         $Readme  = Join-Path $RepoDir "README.md"
         if (Test-Path $Readme)  { Copy-Item $Readme  $Dest -Force }
@@ -306,18 +317,29 @@ shutil.copy(
 )
 
 skill_files = sorted(glob.glob(os.path.join(repo_dir, 'plugins', '*', 'skills', '*', 'SKILL.md')))
+def plugin_of(path):
+    parts = os.path.normpath(path).split(os.sep)
+    return parts[parts.index('plugins') + 1], parts[parts.index('skills') + 1]
+
+skills_per_plugin = {}
+for p in skill_files:
+    d, _ = plugin_of(p)
+    skills_per_plugin[d] = skills_per_plugin.get(d, 0) + 1
+
 for skill_path in skill_files:
-    parts  = os.path.normpath(skill_path).split(os.sep)
-    domain = parts[parts.index('plugins') + 1]
+    domain, skill = plugin_of(skill_path)
+    # One file per skill: a plugin with several skills (infrastructure) would otherwise
+    # write them all to <domain>.instructions.md and keep only the last.
+    name = domain if skill == domain or skills_per_plugin[domain] == 1 else skill
 
     applyto = applyto_map.get(domain, '**/*')
     content = open(skill_path, encoding='utf-8').read()
     body    = re.sub(r'^---\n.*?\n---\n', '', content, count=1, flags=re.DOTALL).strip()
 
-    out_path = os.path.join(gh_dir, domain + '.instructions.md')
+    out_path = os.path.join(gh_dir, name + '.instructions.md')
     with open(out_path, 'w', encoding='utf-8') as f:
         f.write('---\napplyTo: "' + applyto + '"\n---\n\n' + body + '\n')
-    print('  [OK] .github/instructions/' + domain + '.instructions.md')
+    print('  [OK] .github/instructions/' + name + '.instructions.md')
 
 print('\nCopilot: ' + str(len(skill_files)) + ' instruction files installed.')
 print('Commit .github/ to share domain rules with your team.')
@@ -469,7 +491,7 @@ if ($Sel.ContainsKey("codex")) {
     Write-Host "Installing OpenAI Codex CLI context file..."
 
     $CodexTarget = if ($Global) {
-        Join-Path $env:USERPROFILE ".codex\instructions.md"
+        Join-Path $CodexHome "AGENTS.md"
     } else {
         Join-Path (Get-Location).Path "AGENTS.md"
     }
@@ -511,11 +533,41 @@ parent = os.path.dirname(out_path)
 if parent:
     os.makedirs(parent, exist_ok=True)
 
+# Codex reads one AGENTS.md (global: $CODEX_HOME/AGENTS.md), which may hold the user's
+# own instructions. Write ours between markers and leave everything else in place.
+BEGIN = '<!-- BEGIN digital-chip-design-agents -->'
+END = '<!-- END digital-chip-design-agents -->'
+block = BEGIN + '\n' + '\n'.join(lines) + '\n' + END + '\n'
+existing = open(out_path, encoding='utf-8').read() if os.path.exists(out_path) else ''
+if BEGIN in existing and END in existing:
+    start = existing.index(BEGIN)
+    stop = existing.index(END, start) + len(END)
+    merged = existing[:start] + block.rstrip('\n') + existing[stop:]
+elif existing.lstrip().startswith('# Digital Chip Design Agents'):
+    merged = block      # a whole file written by an earlier installer
+elif existing.strip():
+    merged = existing.rstrip('\n') + '\n\n' + block
+else:
+    merged = block
+
 with open(out_path, 'w', encoding='utf-8') as f:
-    f.write('\n'.join(lines) + '\n')
+    f.write(merged)
 
 print('  [OK] ' + out_path)
 print('  (' + str(len(skill_files)) + ' domains inlined)')
 '@
     Invoke-PythonScript -ScriptContent $CodexPy -Args @($RepoDir, $CodexTarget)
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Memory root (every target)
+# ═══════════════════════════════════════════════════════════════════════════════
+# Seed the central memory root (knowledge.md only if absent) and install the
+# resolver at %LOCALAPPDATA%\chip-design-agents\digital\bin\memory_root.py, where
+# the agents of every IDE look for it when no checkout or plugin cache holds it.
+Write-Host ""
+Write-Host "Seeding central memory root and installing the resolver and runtime tools..."
+& $Python (Join-Path $RepoDir "plugins/infrastructure/skills/memory-keeper/memory_root.py") --init
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "  [skip] could not seed memory root; run memory_root.py --init manually."
 }

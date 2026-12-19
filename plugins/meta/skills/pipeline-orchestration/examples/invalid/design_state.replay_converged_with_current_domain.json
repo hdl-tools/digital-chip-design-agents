@@ -1,0 +1,348 @@
+{
+  "_comment": "INVALID: a converged chain still names a current_domain.",
+  "format_version": "1.5",
+  "design_name": "example_dsp_core",
+  "created_at": "2026-05-01T09:00:00Z",
+  "updated_at": "2026-05-03T01:10:00Z",
+  "constraints": {
+    "clock": {
+      "clk_mhz": 500,
+      "clk_uncertainty_ps": 50
+    },
+    "timing": {
+      "wns_ns_target": 0,
+      "tns_ns_target": 0
+    },
+    "area": {
+      "area_um2": 2000000,
+      "utilization_pct_target": 75,
+      "utilization_pct_max": 85
+    },
+    "power": {
+      "power_mw": 100
+    }
+  },
+  "architecture": {
+    "selected_candidate": "pipelined_mac_array_5stage",
+    "candidates": [
+      {
+        "name": "iterative_mac",
+        "profile": "conservative",
+        "freq_mhz": 550,
+        "area_um2": 900000,
+        "power_mw": 40,
+        "risk": "low",
+        "assumptions": [
+          "single shared multiplier",
+          "4-cycle MAC latency"
+        ],
+        "status": "rejected",
+        "rejection_reason": "throughput 0.25 MAC/cycle misses the 1 MAC/cycle target",
+        "evaluated_in_run": "architecture_20260501_090000123_a1b2c3"
+      },
+      {
+        "name": "pipelined_mac_array",
+        "profile": "balanced",
+        "freq_mhz": 520,
+        "area_um2": 1800000,
+        "power_mw": 85,
+        "risk": "medium",
+        "assumptions": [
+          "4-lane array",
+          "4-stage pipeline"
+        ],
+        "status": "rejected",
+        "rejection_reason": "synthesis measured WNS -0.42 ns at ss_setup: the 4-stage multiplier pipeline cannot reach 500 MHz",
+        "evaluated_in_run": "architecture_20260501_090000123_a1b2c3"
+      },
+      {
+        "name": "systolic_8x8",
+        "profile": "aggressive",
+        "freq_mhz": 600,
+        "area_um2": 2600000,
+        "power_mw": 140,
+        "risk": "high",
+        "assumptions": [
+          "8x8 systolic grid",
+          "weight-stationary dataflow"
+        ],
+        "status": "rejected",
+        "rejection_reason": "area 2600000 um2 and power 140 mW both exceed the 2000000 um2 / 100 mW budgets",
+        "evaluated_in_run": "architecture_20260501_090000123_a1b2c3"
+      },
+      {
+        "name": "pipelined_mac_array_5stage",
+        "profile": "balanced",
+        "freq_mhz": 540,
+        "area_um2": 1880000,
+        "power_mw": 90,
+        "risk": "medium",
+        "assumptions": [
+          "4-lane array",
+          "5-stage pipeline (multiplier split across two stages)"
+        ],
+        "status": "selected",
+        "rejection_reason": null,
+        "evaluated_in_run": "architecture_20260502_150100456_d4e5f6"
+      }
+    ],
+    "microarch_doc": "docs/dsp_core_microarch.md",
+    "signoff": true,
+    "refinement_needed": false,
+    "refinement_request": null,
+    "refinement_history": [
+      {
+        "requested_by": "synthesis-orchestrator",
+        "requested_at": "2026-05-02T14:20:00Z",
+        "failure_class": "timing",
+        "constraint_ref": "clock.clk_mhz",
+        "measured": "WNS -0.42 ns at ss_setup (achieved ~454 MHz vs 500 MHz target)",
+        "reason": "critical path is the 4-stage multiplier pipeline's second stage at every compile strategy tried (3); retiming and RTL restructuring cannot add a stage, so the pipeline depth the architecture chose is the limit",
+        "evidence_path": "syn/reports/timing_ss_setup.rpt",
+        "status": "serviced",
+        "claimed_at": "2026-05-02T15:00:00Z",
+        "serviced_by_run": "architecture_20260502_150100456_d4e5f6",
+        "outcome": "pipelined_mac_array_5stage re-estimated at 540 MHz against clock.clk_mhz 500"
+      }
+    ]
+  },
+  "synthesis": {
+    "tool": "yosys",
+    "pdk": "sky130",
+    "netlist": "syn/out/dsp_core.v",
+    "wns_ns": 0.03,
+    "cells": 50120,
+    "area_um2": 1795000,
+    "lec_unmatched": 0,
+    "signoff": true,
+    "stale_reason": null
+  },
+  "history": [
+    {
+      "timestamp": "2026-05-02T14:20:00Z",
+      "agent": "synthesis-orchestrator",
+      "stage": "compile_final",
+      "decision": "escalate",
+      "confidence": "high",
+      "failure_class": "timing",
+      "retry_strategy": "refine",
+      "suggested_next_step": "escalate",
+      "reason": "timing: WNS -0.42 ns at ss_setup against clock.clk_mhz 500 after 3 compile strategies; fault is the architecture's multiplier pipeline depth - set architecture.refinement_needed; re-invoke the architecture orchestrator",
+      "constraint_ref": "clock.clk_mhz"
+    },
+    {
+      "timestamp": "2026-05-02T16:10:00Z",
+      "agent": "pipeline-orchestrator",
+      "stage": "refinement_handoff",
+      "decision": "await_approval",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "escalate",
+      "reason": "architecture refinement serviced by architecture_20260502_150100456_d4e5f6; invalidated rtl, verification_status, synthesis; replay rtl-design -> verification -> synthesis awaits approval",
+      "constraint_ref": "clock.clk_mhz"
+    },
+    {
+      "timestamp": "2026-05-02T16:31:00Z",
+      "agent": "pipeline-orchestrator",
+      "stage": "start_replay",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "refinement replay approved for refinement_id 2026-05-02T14:20:00Z; chain rtl-design -> verification -> synthesis started",
+      "constraint_ref": "clock.clk_mhz"
+    },
+    {
+      "timestamp": "2026-05-02T16:33:00Z",
+      "agent": "pipeline-orchestrator",
+      "stage": "preflight_tools",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "infrastructure-orchestrator tool_discovery: verilator, verilator (sim), yosys found for rtl-design, verification, synthesis"
+    },
+    {
+      "timestamp": "2026-05-02T17:40:00Z",
+      "agent": "rtl-design-orchestrator",
+      "stage": "rtl_signoff",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "rework for refinement 2026-05-02T14:20:00Z: dsp_mac_lane re-implemented with the 5-stage multiplier; lint 0 errors, CDC clean, synth_check WNS +0.05 ns; stale_reason cleared",
+      "constraint_ref": "clock.clk_mhz"
+    },
+    {
+      "timestamp": "2026-05-02T17:41:00Z",
+      "agent": "pipeline-orchestrator",
+      "stage": "check_replay_domain",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "rtl-design signed off with stale_reason cleared; next verification"
+    },
+    {
+      "timestamp": "2026-05-02T19:05:00Z",
+      "agent": "verification-orchestrator",
+      "stage": "regression_signoff",
+      "decision": "await_approval",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "escalate",
+      "reason": "checkpoint regression_signoff requires human approval before proceeding"
+    },
+    {
+      "timestamp": "2026-05-02T19:05:30Z",
+      "agent": "pipeline-orchestrator",
+      "stage": "check_replay_domain",
+      "decision": "await_approval",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "escalate",
+      "reason": "verification halted at checkpoint regression_signoff; chain halted at verification, resumes there after approval"
+    },
+    {
+      "timestamp": "2026-05-02T20:30:00Z",
+      "agent": "verification-orchestrator",
+      "stage": "regression_signoff",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "regression 412/412 pass, coverage 98.9%; stale_reason cleared"
+    },
+    {
+      "timestamp": "2026-05-02T20:31:00Z",
+      "agent": "pipeline-orchestrator",
+      "stage": "check_replay_domain",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "verification signed off; next synthesis"
+    },
+    {
+      "timestamp": "2026-05-03T01:05:00Z",
+      "agent": "synthesis-orchestrator",
+      "stage": "synthesis_signoff",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "WNS +0.03 ns at ss_setup against clock.clk_mhz 500; LEC clean; stale_reason cleared",
+      "constraint_ref": "clock.clk_mhz"
+    },
+    {
+      "timestamp": "2026-05-03T01:06:00Z",
+      "agent": "pipeline-orchestrator",
+      "stage": "check_convergence",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "requester synthesis-orchestrator closed clock.clk_mhz: WNS +0.03 ns (was -0.42 ns)",
+      "constraint_ref": "clock.clk_mhz"
+    },
+    {
+      "timestamp": "2026-05-03T01:10:00Z",
+      "agent": "pipeline-orchestrator",
+      "stage": "replay_close",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "replay chain for refinement 2026-05-02T14:20:00Z converged; arch_refinement_iteration_count reset to 0",
+      "constraint_ref": "clock.clk_mhz"
+    }
+  ],
+  "rtl": {
+    "top_module": "dsp_core",
+    "files": [
+      "rtl/dsp_core.sv",
+      "rtl/dsp_mac_lane.sv",
+      "rtl/dsp_ctrl.sv"
+    ],
+    "lint_clean": true,
+    "cdc_clean": true,
+    "signoff": true,
+    "stale_reason": null,
+    "rework": {
+      "refinement_id": "2026-05-02T14:20:00Z",
+      "modules_changed": [
+        "dsp_mac_lane"
+      ],
+      "modules_added": [],
+      "modules_removed": [],
+      "modules_unchanged": [
+        "dsp_core",
+        "dsp_ctrl"
+      ]
+    },
+    "unverified": []
+  },
+  "verification_status": {
+    "coverage_pct": 98.9,
+    "sim_signoff": true,
+    "signoff": true,
+    "stale_reason": null
+  },
+  "pending_approval": null,
+  "pipeline_config": {
+    "max_arch_refinement_iterations": 1,
+    "checkpoints": [
+      "regression_signoff"
+    ]
+  },
+  "arch_refinement_iteration_count": 0,
+  "approved_checkpoints": [
+    {
+      "stage": "refinement_replay",
+      "refinement_id": "2026-05-02T14:20:00Z",
+      "approved_at": "2026-05-02T16:30:00Z",
+      "approved_by": "user"
+    },
+    {
+      "stage": "regression_signoff",
+      "approved_at": "2026-05-02T20:00:00Z",
+      "approved_by": "user"
+    }
+  ],
+  "refinement_replay": {
+    "refinement_id": "2026-05-02T14:20:00Z",
+    "status": "converged",
+    "replay_domains": [
+      "rtl-design",
+      "verification",
+      "synthesis"
+    ],
+    "completed_domains": [
+      "rtl-design",
+      "verification",
+      "synthesis"
+    ],
+    "current_domain": "synthesis",
+    "constraint_ref": "clock.clk_mhz",
+    "measured": "WNS -0.42 ns at ss_setup (achieved ~454 MHz vs 500 MHz target)",
+    "requested_by": "synthesis-orchestrator",
+    "selected_candidate": "pipelined_mac_array_5stage",
+    "constraint_closed": true,
+    "started_at": "2026-05-02T16:31:00Z",
+    "updated_at": "2026-05-03T01:10:00Z",
+    "halt_reason": null,
+    "outcome": "clock.clk_mhz closed: synthesis WNS +0.03 ns at ss_setup against 500 MHz (was -0.42 ns)"
+  }
+}

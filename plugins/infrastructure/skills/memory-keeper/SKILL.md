@@ -2,8 +2,9 @@
 name: memory-keeper
 description: >
   Distil accumulated experience records (experiences.jsonl) into updated domain knowledge
-  summaries (knowledge.md) for any chip-design domain. Run after every 10 orchestrator
-  sessions, or on demand when a domain has collected new issue/fix patterns.
+  summaries (knowledge.md) for any chip-design domain. Run when the memory-root resolver
+  reports a domain with 10 or more records since its last distillation, or on demand when a
+  domain has collected new issue/fix patterns.
 version: 1.0.0
 author: chuanseng-ng
 license: MIT
@@ -101,8 +102,28 @@ python3 plugins/infrastructure/skills/memory-keeper/memory_root.py        # prin
 python3 plugins/infrastructure/skills/memory-keeper/memory_root.py --init  # seed + migrate + report
 ```
 
+In an installed copy the script is under the Claude Code plugin cache
+(`${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/cache/<marketplace>/chip-design-infrastructure/<version>/skills/memory-keeper/memory_root.py`),
+and `--init` (run by every installer) also copies it to one fixed place per user,
+`${XDG_DATA_HOME:-~/.local/share}/chip-design-agents/digital/bin/memory_root.py`
+(Windows: `%LOCALAPPDATA%\chip-design-agents\digital\bin\memory_root.py`), so agents
+installed for Copilot, Gemini, Codex or OpenCode find it too. The orchestrators' `## Memory`
+section and each domain skill's Pre-run Context show the lookup.
+
+**Distillation reminder.** When it prints the root, the resolver also lists on stderr each
+domain with 10 or more experience records since memory-keeper last distilled it (a domain
+never distilled counts from zero). Orchestrators relay that line; step 8 of
+`distil_knowledge` resets it.
+
 Per-project scoping (opt-out of the central store): `export CHIP_DESIGN_MEMORY_ROOT="$PWD/memory"`
 (or pass `--memory-root ./memory` to the scripts).
+
+**Project memory from an earlier release.** If the project holds a `memory/` tree with runtime
+data that is not the active root, the resolver prints a warning on stderr naming both paths.
+Relay it to the user, then merge one root into the other with
+`memory_root.py --merge-from <other-root>` (appends missing records by `run_id`, copies
+`run_state.md`/`knowledge.md` only where absent, never overwrites). See `memory/README.md`,
+"Upgrading from a per-project `memory/`".
 
 For isolated task runtimes, set `CHIP_DESIGN_MEMORY_STRICT=1` and set
 `CHIP_DESIGN_MEMORY_ROOT` to an existing, canonical absolute directory owned by
@@ -146,6 +167,7 @@ Valid domain names match the original seed subdirectories under `<SRC>/memory/`:
 | `hls` | `<MEM>/hls/experiences.jsonl` |
 | `infrastructure` | `<MEM>/infrastructure/experiences.jsonl` (opt-in; env-keyed) |
 | `memory-ip` | `<MEM>/memory-ip/experiences.jsonl` |
+| `meta` | `<MEM>/meta/experiences.jsonl` (pipeline-orchestrator) |
 | `pd` | `<MEM>/pd/experiences.jsonl` |
 | `rtl-design` | `<MEM>/rtl-design/experiences.jsonl` |
 | `soc` | `<MEM>/soc/experiences.jsonl` |
@@ -164,6 +186,9 @@ Valid domain names match the original seed subdirectories under `<SRC>/memory/`:
    stop — not enough signal to distil.
 3. If the file does not exist or is empty, skip with the same notice.
 4. Parse every record into an in-memory list. Ignore malformed lines (log a warning).
+   `distill.py` does this step: exit 0 prints the summary, exit 2 is the skip notice
+   (too few records), exit 3 is a usage error such as an unknown domain — report that as
+   an error, never as a skip — and exit 1 is any other failure.
 5. Group records along three axes for the analysis stage:
    - **Issues + fixes**: collect all `issues_encountered` and `fixes_applied` strings
    - **Tool flags**: scan `notes` and `fixes_applied` for explicit flag/command patterns
@@ -219,6 +244,10 @@ Structured summary object (in-memory) passed to `distil_knowledge`:
    `_Last distilled: <ISO-8601 date> from <n> experience records._`
    Replace any previous such line.
 7. Write the updated content back to `<MEM>/<domain>/knowledge.md`.
+8. Record the distillation so the resolver's reminder resets:
+   `python3 distill.py <domain> --mark-distilled` (with the same `--memory-root`, if one was
+   given). It writes `<MEM>/<domain>/.distill_state.json` with the current record count.
+   Skip this step if knowledge.md was not written.
 
 ### Merge Policy
 
