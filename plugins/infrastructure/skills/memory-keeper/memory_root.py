@@ -47,6 +47,7 @@ import argparse
 import json
 import os
 import shutil
+import stat
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -279,23 +280,85 @@ def project_memory_warning(project: Path, root: Path) -> str:
     )
 
 
+def strict_mode(*, required: bool = False) -> bool:
+    value = os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0")
+    if value not in ("0", "1"):
+        raise ValueError("CHIP_DESIGN_MEMORY_STRICT must be 0 or 1")
+    if (required or "CHIP_DESIGN_SOURCE_ROOT" in os.environ) and value != "1":
+        raise ValueError("Strict binding requires CHIP_DESIGN_MEMORY_STRICT=1")
+    return value == "1"
+
+
+def _check_entry(path: Path, *, directory: bool = False) -> None:
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0):
+        raise ValueError(f"Linked memory path: {path}")
+    if stat.S_ISDIR(info.st_mode):
+        return
+    if directory or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError(f"Unexpected memory path: {path}")
+
+
+def _require_source_root() -> None:
+    raw = os.environ.get("CHIP_DESIGN_SOURCE_ROOT")
+    if not raw:
+        raise ValueError("Strict mode requires CHIP_DESIGN_SOURCE_ROOT")
+    root = Path(raw)
+    if not root.is_absolute() or ".." in root.parts or root != REPO_ROOT:
+        raise ValueError("CHIP_DESIGN_SOURCE_ROOT differs from the original resolver source")
+
+
+def _strict_root(explicit: str | None, env: str | None, *, create: bool) -> Path:
+    _require_source_root()
+    if not env:
+        raise ValueError("Strict mode requires CHIP_DESIGN_MEMORY_ROOT")
+    root = Path(env)
+    if not root.is_absolute() or ".." in root.parts or root == root.parent:
+        raise ValueError("Strict memory root must be an absolute directory path")
+    if explicit is not None and Path(explicit) != root:
+        raise ValueError("Explicit memory root differs from strict scope")
+    for path in (*reversed(root.parents), root):
+        _check_entry(path, directory=True)
+    if root.resolve(strict=True) != root:
+        raise ValueError("Strict memory root must be canonical")
+    if root.is_relative_to(REPO_ROOT) or REPO_ROOT.is_relative_to(root):
+        raise ValueError("Strict memory root must not overlap the source tree")
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        parent = Path(directory)
+        for name in dirs:
+            _check_entry(parent / name, directory=True)
+        for name in names:
+            _check_entry(parent / name)
+    if create:
+        with tempfile.NamedTemporaryFile(dir=root, prefix=".dcda-probe-") as probe:
+            probe.write(b"1")
+            probe.flush()
+            os.fsync(probe.fileno())
+    return root
+
+
 def resolve_memory_root(explicit: str | None = None, *, create: bool = True,
-                        seed: bool = True, warn: bool = True) -> Path:
+                        seed: bool = True, warn: bool = True, require_strict: bool = False) -> Path:
     """Resolve the active memory root following the documented order.
 
     With ``warn`` (the default), print a warning on stderr when a project-local
     ``memory/`` tree from an earlier release exists but is not the root in use.
     """
-    if explicit:
-        # An explicit path is honored verbatim and never auto-created or seeded,
-        # so callers that treat a missing root as "not found" keep working.
-        return Path(explicit).expanduser()
     env = os.environ.get("CHIP_DESIGN_MEMORY_ROOT")
+    if strict_mode(required=require_strict):
+        if require_strict and explicit is None:
+            raise ValueError("Strict-required invocation needs an explicit memory root")
+        return _strict_root(explicit, env, create=create)
+    if explicit:
+        # Explicit paths stay unseeded, including missing paths.
+        return Path(explicit).expanduser().resolve()
     root = Path(env).expanduser() if env else central_root()
     if create:
         try:
             root.mkdir(parents=True, exist_ok=True)
         except OSError:
+            if env:
+                raise
             # Central location unwritable: fall back to the in-repo seed tree.
             root = SEED_ROOT
         else:
@@ -448,6 +511,10 @@ def main(argv: list[str] | None = None) -> int:
         description="Resolve (and optionally seed) the chip-design memory root.")
     ap.add_argument("--memory-root", default=None,
                     help="Explicit memory root (highest precedence).")
+    ap.add_argument("--require-strict", action="store_true",
+                    help="Require strict binding independently of the environment.")
+    ap.add_argument("--context", action="store_true",
+                    help="Print strict source, memory and Python context as JSON.")
     ap.add_argument("--no-seed", action="store_true",
                     help="Do not copy seed knowledge.md files into the resolved root.")
     ap.add_argument("--init", action="store_true",
@@ -456,14 +523,27 @@ def main(argv: list[str] | None = None) -> int:
                     help="Copy experience records, run_state.md and knowledge.md from another "
                          "memory root into the resolved one, never overwriting, then report.")
     args = ap.parse_args(argv)
+    try:
+        strict = strict_mode(required=args.require_strict)
+        if args.context and not strict:
+            raise ValueError("--context requires CHIP_DESIGN_MEMORY_STRICT=1")
+        if args.init and strict:
+            raise ValueError("--init is not allowed in strict mode")
+        if args.merge_from is not None and strict:
+            raise ValueError("--merge-from is not allowed in strict mode")
+    except ValueError as exc:
+        ap.error(str(exc))
 
     # --init seeds below so that it can report what it seeded; seeding here first would
     # leave it nothing to report ("seeded: (none — all present)" on a fresh root).
     root = resolve_memory_root(args.memory_root, create=True,
                                seed=not args.no_seed and not args.init,
-                               warn=args.merge_from is None)
+                               warn=args.merge_from is None, require_strict=args.require_strict)
 
-    if args.merge_from is not None:
+    if args.context:
+        print(json.dumps({"source_root": str(REPO_ROOT), "memory_root": str(root),
+                          "python": sys.executable, "strict": True}))
+    elif args.merge_from is not None:
         try:
             report = merge_memory(Path(args.merge_from).expanduser(), root)
         except (OSError, ValueError) as exc:

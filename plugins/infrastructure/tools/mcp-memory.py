@@ -32,6 +32,22 @@ from pathlib import Path
 # root resolver. plugins/infrastructure/tools/mcp-memory.py -> repo root is parents[3].
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
+# Validate source binding before importing any repository dependency.
+# A plugin-cache copy may use the installed runtime tree in legacy mode; strict
+# mode is deliberately pinned to the exact source tree that launched this tool.
+_STRICT_REQUESTED = ("__main__" == __name__ and "--require-strict" in sys.argv[1:])
+if ("CHIP_DESIGN_SOURCE_ROOT" in os.environ
+        or os.environ.get("CHIP_DESIGN_MEMORY_STRICT", "0") != "0"
+        or _STRICT_REQUESTED):
+    if os.environ.get("CHIP_DESIGN_MEMORY_STRICT") != "1":
+        raise SystemExit("Strict binding requires CHIP_DESIGN_MEMORY_STRICT=1")
+    if os.environ.get("CHIP_DESIGN_SOURCE_ROOT") is None:
+        raise SystemExit("Strict mode requires CHIP_DESIGN_SOURCE_ROOT")
+    if Path(os.environ["CHIP_DESIGN_SOURCE_ROOT"]) != REPO_ROOT:
+        raise SystemExit("CHIP_DESIGN_SOURCE_ROOT differs from the original tool source")
+    if not os.environ.get("CHIP_DESIGN_MEMORY_ROOT"):
+        raise SystemExit("Strict mode requires CHIP_DESIGN_MEMORY_ROOT")
+    sys.dont_write_bytecode = True
 
 def _runtime_root() -> Path:
     """The runtime tree every installer writes (memory_root.runtime_install_path)."""
@@ -43,15 +59,12 @@ def _runtime_root() -> Path:
     return base / "chip-design-agents" / "digital" / "runtime"
 
 
-# A checkout (or the runtime tree itself) holds tools/ three levels up; the Claude Code
-# plugin cache ships only this plugin, so fall back to the runtime tree.
-_CANDIDATES = [REPO_ROOT / "tools" / "experience_search.py",
-               _runtime_root() / "tools" / "experience_search.py"]
-_SEARCH_PATH = next((p for p in _CANDIDATES if p.is_file()), None)
+_CANDIDATES = [REPO_ROOT / "tools" / "experience_search.py"]
+if "CHIP_DESIGN_SOURCE_ROOT" not in os.environ:
+    _CANDIDATES.append(_runtime_root() / "tools" / "experience_search.py")
+_SEARCH_PATH = next((path for path in _CANDIDATES if path.is_file()), None)
 if _SEARCH_PATH is None:
-    sys.exit("[mcp-memory] tools/experience_search.py not found; looked in: "
-             + ", ".join(str(p) for p in _CANDIDATES)
-             + ". Re-run the installer, which installs it with the runtime tree.")
+    raise SystemExit("tools/experience_search.py not found; reinstall the runtime or use a checkout")
 
 _spec = importlib.util.spec_from_file_location("experience_search", _SEARCH_PATH)
 experience_search = importlib.util.module_from_spec(_spec)
@@ -116,7 +129,8 @@ def _input_schema() -> dict:
     }
 
 
-def _handle_call(arguments: dict, memory_root: str | None) -> dict:
+def _handle_call(arguments: dict, memory_root: str | None,
+                 *, require_strict: bool = False) -> dict:
     domain = arguments.get("domain", "")
     query = arguments.get("query", "")
     if domain not in experience_search.VALID_DOMAINS:
@@ -136,6 +150,7 @@ def _handle_call(arguments: dict, memory_root: str | None) -> dict:
         min_records_threshold=int(arguments.get("min_records_threshold", 50)),
         memory_root=memory_root,
         backend=arguments.get("backend", "auto"),
+        require_strict=require_strict,
     )
 
 
@@ -145,11 +160,20 @@ def _handle_call(arguments: dict, memory_root: str | None) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="MCP stdio server for experience semantic/keyword search")
+        description="MCP stdio server for experience semantic/keyword search", allow_abbrev=False)
     parser.add_argument("--memory-root", default=None,
                         help="Explicit memory root (default: auto-detect)")
     parser.add_argument("--version", default="1.0.0")
+    parser.add_argument("--require-strict", action="store_true")
     args = parser.parse_args()
+    # Do not advertise a usable MCP server until strict scope is verified.
+    try:
+        strict = experience_search.strict_mode(required=args.require_strict)
+        if strict:
+            experience_search.resolve_memory_root(
+                args.memory_root, require_strict=args.require_strict)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
 
     description = (
         "Search past chip-design experience records by similarity; returns "
@@ -214,7 +238,8 @@ def main() -> None:
                 continue
 
             try:
-                result = _handle_call(call_inputs, args.memory_root)
+                result = _handle_call(call_inputs, args.memory_root,
+                                      require_strict=args.require_strict)
             except Exception as exc:  # noqa: BLE001
                 _send(_ok(req_id, {
                     "content": [{"type": "text",
