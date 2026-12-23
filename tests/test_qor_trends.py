@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -133,3 +134,249 @@ def test_pd_sta_synthesis_trend_power_runtime_and_memory(qor_trends):
     # Lower is better for cost metrics; slack metrics stay higher-is-better.
     assert not {"power_mw", "runtime_s", "peak_rss_gb", "wirelength_um"} & qor_trends.HIGHER_IS_BETTER
     assert {"hold_wns_ns", "tns_ns"} <= qor_trends.HIGHER_IS_BETTER
+
+
+def test_ppa_domains_track_ppa_score_and_edap_polarity(qor_trends):
+    assert "ppa_score" in qor_trends.HIGHER_IS_BETTER
+    assert "edap_pj_ns_mm2" not in qor_trends.HIGHER_IS_BETTER
+    for dom in ("architecture", "synthesis", "pd", "sta", "hls"):
+        assert "ppa_score" in qor_trends.NUMERIC_METRICS[dom], dom
+        assert "edap_pj_ns_mm2" in qor_trends.NUMERIC_METRICS[dom], dom
+
+
+def test_annotate_alert_marks_valid_tradeoff_when_ppa_score_improved(qor_trends):
+    res = qor_trends.annotate_alert(
+        "area_um2",
+        [12866, 16070],
+        ppa_values=[0.30, 0.42],
+        latest_signoff=True,
+    )
+    assert res == "TRADEOFF (area_um2 regressed, ppa_score improved: 0.3 -> 0.42)"
+
+    # Without verified signoff, keep REGRESSION.
+    no_signoff = qor_trends.annotate_alert(
+        "area_um2",
+        [12866, 16070],
+        ppa_values=[0.30, 0.42],
+        latest_signoff=False,
+    )
+    assert no_signoff is not None and no_signoff.startswith("REGRESSION")
+
+    # When ppa_score regressed (or did not improve), keep REGRESSION.
+    worse_ppa = qor_trends.annotate_alert(
+        "area_um2",
+        [12866, 16070],
+        ppa_values=[0.42, 0.30],
+        latest_signoff=True,
+    )
+    assert worse_ppa is not None and worse_ppa.startswith("REGRESSION")
+
+    # ppa_score regressing itself is never annotated as a trade-off.
+    ppa_self = qor_trends.annotate_alert(
+        "ppa_score",
+        [0.42, 0.30],
+        ppa_values=[0.30, 0.42],
+        latest_signoff=True,
+    )
+    assert ppa_self is not None and ppa_self.startswith("REGRESSION")
+
+    # No regression -> None.
+    assert qor_trends.annotate_alert(
+        "area_um2",
+        [16070, 12866],
+        ppa_values=[0.30, 0.42],
+        latest_signoff=True,
+    ) is None
+
+
+def test_annotate_alert_ignores_nan_ppa_values(qor_trends):
+    for bad_ppa in (
+        [0.30, float("nan")],
+        [float("nan"), 0.42],
+        [0.30, float("inf")],
+        [float("-inf"), 0.42],
+        [False, True],
+        [0.30, True],
+        ["N/A", 0.42],
+        [0.30, None],
+        [0.42],
+        None,
+    ):
+        res = qor_trends.annotate_alert(
+            "area_um2",
+            [12866, 16070],
+            ppa_values=bad_ppa,
+            latest_signoff=True,
+        )
+        assert res is not None and res.startswith("REGRESSION"), bad_ppa
+
+    # Truthy non-boolean latest_signoff must not be treated as verified sign-off.
+    for bad_signoff in (None, 1, "true"):
+        res = qor_trends.annotate_alert(
+            "area_um2",
+            [12866, 16070],
+            ppa_values=[0.30, 0.42],
+            latest_signoff=bad_signoff,
+        )
+        assert res is not None and res.startswith("REGRESSION"), bad_signoff
+
+    # detect_regression ignores non-finite and bool endpoints cleanly.
+    for bad_vals in (
+        [10.0, float("nan")],
+        [float("inf"), 10.0],
+        [False, True],
+        ["bad", 10.0],
+    ):
+        assert qor_trends.detect_regression("area_um2", bad_vals) is None
+
+
+def test_extract_series_ignores_bool_and_non_finite_values(qor_trends):
+    records = [
+        {
+            "timestamp": "2026-01-01T00:00:00Z",
+            "key_metrics": {
+                "area_um2": 10000,
+                "ppa_score": 0.30,
+                "edap_pj_ns_mm2": 50.0,
+            },
+        },
+        {
+            "timestamp": 12345,
+            "key_metrics": "malformed",
+        },
+        {
+            "timestamp": "2026-01-02T00:00:00Z",
+            "key_metrics": {
+                "area_um2": True,
+                "ppa_score": float("nan"),
+                "edap_pj_ns_mm2": float("inf"),
+            },
+        },
+        {
+            "timestamp": "2026-01-03T00:00:00Z",
+            "key_metrics": {
+                "area_um2": 12000,
+                "ppa_score": 0.42,
+                "edap_pj_ns_mm2": 40.0,
+            },
+        },
+    ]
+    series = qor_trends.extract_series(records, "synthesis", None, None)
+    assert [v for _, v in series["area_um2"][qor_trends._ALL_KEY]] == [10000.0, 12000.0]
+    assert [v for _, v in series["ppa_score"][qor_trends._ALL_KEY]] == [0.30, 0.42]
+    assert [v for _, v in series["edap_pj_ns_mm2"][qor_trends._ALL_KEY]] == [50.0, 40.0]
+
+
+def test_print_table_and_cli_annotate_tradeoff(qor_trends, tmp_path, capsys):
+    # 1. Backward-compatible 4-arg call to print_table still works.
+    domain_series = {
+        "synthesis": {
+            "area_um2": {
+                qor_trends._ALL_KEY: [
+                    ("2026-01-01T00:00:00Z", 12866.0),
+                    ("2026-01-02T00:00:00Z", 16070.0),
+                ]
+            },
+            "ppa_score": {
+                qor_trends._ALL_KEY: [
+                    ("2026-01-01T00:00:00Z", 0.30),
+                    ("2026-01-02T00:00:00Z", 0.42),
+                ]
+            },
+        }
+    }
+    rows = qor_trends.print_table("demo_cpu", domain_series, 2, None)
+    assert rows == 2
+    out = capsys.readouterr().out
+    assert "REGRESSION" in out
+    assert "TRADEOFF" not in out
+
+    # 2. Passing latest_signoff_by_domain with True turns area regression into TRADEOFF.
+    rows = qor_trends.print_table(
+        "demo_cpu",
+        domain_series,
+        2,
+        None,
+        latest_signoff_by_domain={"synthesis": {qor_trends._ALL_KEY: True}},
+    )
+    assert rows == 2
+    out = capsys.readouterr().out
+    assert "TRADEOFF (area_um2 regressed, ppa_score improved: 0.3 -> 0.42)" in out
+
+    # 2b. Misaligned ppa_score timestamps do not downgrade REGRESSION to TRADEOFF.
+    misaligned_series = {
+        "synthesis": {
+            "area_um2": {
+                qor_trends._ALL_KEY: [
+                    ("2026-01-01T00:00:00Z", 12866.0),
+                    ("2026-01-02T00:00:00Z", 16070.0),
+                ]
+            },
+            "ppa_score": {
+                qor_trends._ALL_KEY: [
+                    ("2026-01-01T00:00:00Z", 0.30),
+                    ("2026-01-03T00:00:00Z", 0.42),
+                ]
+            },
+        }
+    }
+    rows = qor_trends.print_table(
+        "demo_cpu",
+        misaligned_series,
+        2,
+        None,
+        latest_signoff_by_domain={"synthesis": {qor_trends._ALL_KEY: True}},
+    )
+    assert rows == 2
+    out = capsys.readouterr().out
+    assert "REGRESSION" in out
+    assert "TRADEOFF" not in out
+
+    # 3. End-to-end CLI with grouped PDKs: sky130 signs off (TRADEOFF), gf180mcu does not (REGRESSION).
+    mem = tmp_path / "memory"
+    (mem / "synthesis").mkdir(parents=True)
+    recs = [
+        {
+            "timestamp": "2026-01-01T00:00:00Z",
+            "domain": "synthesis",
+            "design_name": "demo_cpu",
+            "pdk": "sky130",
+            "tool_used": "yosys",
+            "signoff_achieved": True,
+            "key_metrics": {"area_um2": 12866, "ppa_score": 0.30, "edap_pj_ns_mm2": 50.0},
+        },
+        {
+            "timestamp": "2026-01-02T00:00:00Z",
+            "domain": "synthesis",
+            "design_name": "demo_cpu",
+            "pdk": "sky130",
+            "tool_used": "yosys",
+            "signoff_achieved": True,
+            "key_metrics": {"area_um2": 16070, "ppa_score": 0.42, "edap_pj_ns_mm2": 38.0},
+        },
+        {
+            "timestamp": "2026-01-01T00:00:00Z",
+            "domain": "synthesis",
+            "design_name": "demo_cpu",
+            "pdk": "gf180mcu",
+            "tool_used": "yosys",
+            "signoff_achieved": True,
+            "key_metrics": {"area_um2": 20000, "ppa_score": 0.25, "edap_pj_ns_mm2": 80.0},
+        },
+        {
+            "timestamp": "2026-01-02T00:00:00Z",
+            "domain": "synthesis",
+            "design_name": "demo_cpu",
+            "pdk": "gf180mcu",
+            "tool_used": "yosys",
+            "signoff_achieved": False,
+            "key_metrics": {"area_um2": 25000, "ppa_score": 0.40, "edap_pj_ns_mm2": 70.0},
+        },
+    ]
+    (mem / "synthesis" / "experiences.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in recs) + "\n"
+    )
+    res = _run("--design", "demo_cpu", "--group-by", "pdk", "--memory-root", str(mem))
+    assert res.returncode == 0, res.stderr
+    assert "TRADEOFF (area_um2 regressed, ppa_score improved: 0.3 -> 0.42)" in res.stdout
+    assert "REGRESSION: 2e+04 -> 2.5e+04 (higher is worse)" in res.stdout

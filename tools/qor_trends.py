@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -74,22 +75,23 @@ _ALL_KEY = "__all__"
 
 # Numeric metric fields per domain
 NUMERIC_METRICS: dict[str, list[str]] = {
-    "architecture": ["estimated_mhz", "estimated_area_um2"],
+    "architecture": ["estimated_mhz", "estimated_area_um2", "ppa_score", "edap_pj_ns_mm2"],
     "compiler": ["regression_pass_rate"],
     "dft": ["scan_coverage_pct", "atpg_fault_coverage_pct"],
     "firmware": ["flash_size_kb"],
     "formal": ["proved", "failed", "unknown"],
     "fpga": ["lut_count", "fmax_mhz"],
-    "hls": ["latency_cycles", "dsp_count"],
+    "hls": ["latency_cycles", "dsp_count", "ppa_score", "edap_pj_ns_mm2"],
     "memory-ip": ["memory_instances", "total_memory_area_um2", "worst_access_time_ns", "view_qa_errors", "projected_repair_yield_pct"],
     "pd": ["wns_ns", "hold_wns_ns", "tns_ns", "drc_violations", "lvs_errors", "gds_area_um2",
-           "power_mw", "util_pct", "wirelength_um", "runtime_s", "peak_rss_gb"],
+           "power_mw", "util_pct", "wirelength_um", "runtime_s", "peak_rss_gb",
+           "ppa_score", "edap_pj_ns_mm2"],
     "rtl-design": ["lint_errors", "cdc_violations"],
     "soc": ["ip_blocks_integrated", "memory_map_conflicts"],
     "sta": ["setup_wns_ns", "hold_wns_ns", "tns_ns", "failing_paths", "power_mw", "runtime_s",
-            "peak_rss_gb"],
+            "peak_rss_gb", "ppa_score", "edap_pj_ns_mm2"],
     "synthesis": ["wns_ns", "tns_ns", "cells", "area_um2", "lec_unmatched", "lec_non_equivalent", "lec_aborted", "power_mw", "runtime_s",
-                  "peak_rss_gb"],
+                  "peak_rss_gb", "ppa_score", "edap_pj_ns_mm2"],
     "verification": ["functional_coverage_pct", "regression_failures", "assertions_triggered"],
 }
 
@@ -102,6 +104,7 @@ HIGHER_IS_BETTER = {
     "proved", "ip_blocks_integrated", "functional_coverage_pct",
     "ii_achieved", "timing_met", "abi_compliant", "simulation_pass",
     "synth_check_pass", "build_pass", "projected_repair_yield_pct",
+    "ppa_score",
     # Timing slack: 0 = clean, negative = violation; closer to 0 is better
     "wns_ns", "setup_wns_ns", "hold_wns_ns", "tns_ns",
 }
@@ -202,6 +205,11 @@ def _group_key_for(rec: dict, group_by: str | None) -> str:
 SeriesMap = dict[str, dict[str, list[tuple[str, float]]]]
 
 
+def _is_finite_number(val: object) -> bool:
+    """Return True if val is a finite int/float and not a bool."""
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
 def extract_series(
     records: list[dict],
     domain: str,
@@ -218,18 +226,39 @@ def extract_series(
 
     series: dict[str, dict[str, list[tuple[str, float]]]] = defaultdict(lambda: defaultdict(list))
     for rec in records:
-        ts = rec.get("timestamp", "")
-        km = rec.get("key_metrics") or {}
+        ts = rec.get("timestamp")
+        ts_key = ts if isinstance(ts, str) else ""
+        km = rec.get("key_metrics")
+        if not isinstance(km, dict):
+            km = {}
         gk = _group_key_for(rec, group_by)
         for field in fields:
             val = km.get(field)
-            if isinstance(val, (int, float)):
-                series[field][gk].append((ts, float(val)))
+            if _is_finite_number(val):
+                series[field][gk].append((ts_key, float(val)))
 
     result: SeriesMap = {}
     for field, groups in series.items():
         result[field] = {gk: sorted(pts, key=lambda x: x[0]) for gk, pts in groups.items()}
     return result
+
+
+def extract_latest_signoff(
+    records: list[dict],
+    group_by: str | None,
+) -> dict[str, bool]:
+    """Return {group_key: latest_signoff_achieved} sorted by record timestamp."""
+    by_group: dict[str, list[tuple[str, bool]]] = defaultdict(list)
+    for rec in records:
+        ts = rec.get("timestamp")
+        ts_key = ts if isinstance(ts, str) else ""
+        gk = _group_key_for(rec, group_by)
+        by_group[gk].append((ts_key, rec.get("signoff_achieved") is True))
+    return {
+        gk: sorted(pts, key=lambda x: x[0])[-1][1]
+        for gk, pts in by_group.items()
+        if pts
+    }
 
 
 def detect_regression(field: str, values: list[float]) -> str | None:
@@ -240,6 +269,8 @@ def detect_regression(field: str, values: list[float]) -> str | None:
     if len(values) < 2:
         return None
     prev, last = values[-2], values[-1]
+    if not (_is_finite_number(prev) and _is_finite_number(last)):
+        return None
     if field in HIGHER_IS_BETTER:
         if last < prev:
             return f"REGRESSION: {prev:.3g} -> {last:.3g} (lower is worse)"
@@ -249,11 +280,54 @@ def detect_regression(field: str, values: list[float]) -> str | None:
     return None
 
 
+def annotate_alert(
+    field: str,
+    values: list[float],
+    ppa_values: list[float] | None = None,
+    latest_signoff: bool | None = None,
+) -> str | None:
+    """
+    Annotate a single-metric regression alert as a trade-off when the regression
+    is on a non-ppa_score field, the latest run achieved verified sign-off, and
+    ppa_score improved between the last two finite points.
+    """
+    alert = detect_regression(field, values)
+    if alert is None:
+        return None
+    if field == "ppa_score" or latest_signoff is not True:
+        return alert
+    if ppa_values is None or len(ppa_values) < 2:
+        return alert
+    prev_ppa, last_ppa = ppa_values[-2], ppa_values[-1]
+    if not (_is_finite_number(prev_ppa) and _is_finite_number(last_ppa)):
+        return alert
+    prev_f, last_f = float(prev_ppa), float(last_ppa)
+    if last_f > prev_f:
+        return (
+            f"TRADEOFF ({field} regressed, ppa_score improved: "
+            f"{prev_f:.3g} -> {last_f:.3g})"
+        )
+    return alert
+
+
+def _aligned_ppa_values(
+    points: list[tuple[str, float]],
+    ppa_points: list[tuple[str, float]],
+) -> list[float] | None:
+    """Return ppa_score values if the latest two points align with the metric's latest two runs."""
+    if len(points) < 2 or len(ppa_points) < 2:
+        return None
+    if ppa_points[-1][0] != points[-1][0] or ppa_points[-2][0] != points[-2][0]:
+        return None
+    return [v for _, v in ppa_points]
+
+
 def print_table(
     design: str,
     domain_series: dict[str, SeriesMap],
     min_runs: int,
     group_by: str | None,
+    latest_signoff_by_domain: dict[str, dict[str, bool]] | None = None,
 ) -> int:
     """Print the QoR trend table. Returns number of rows printed."""
     rows = 0
@@ -283,6 +357,9 @@ def print_table(
         print(f"Domain: {domain}  |  Design: {design}  |  Runs: {run_count}")
         print(f"{'='*72}")
 
+        ppa_groups = series.get("ppa_score", {})
+        signoff_groups = (latest_signoff_by_domain or {}).get(domain, {})
+
         if group_by:
             print(f"  {'Group':<20} {'Metric':<28} {'Min':>8} {'Max':>8} {'Latest':>8}  Alert")
             print(f"  {'-'*20} {'-'*28} {'-'*8} {'-'*8} {'-'*8}  -----")
@@ -293,7 +370,9 @@ def print_table(
                     values = [v for _, v in points]
                     if not values:
                         continue
-                    alert = detect_regression(field, values) or ""
+                    ppa_values = _aligned_ppa_values(points, ppa_groups.get(gk, []))
+                    latest_signoff = signoff_groups.get(gk)
+                    alert = annotate_alert(field, values, ppa_values, latest_signoff) or ""
                     print(
                         f"  {gk:<20} {field:<28} {min(values):>8.4g} {max(values):>8.4g} "
                         f"{values[-1]:>8.4g}  {alert}"
@@ -307,7 +386,9 @@ def print_table(
                 values = [v for _, v in points]
                 if not values:
                     continue
-                alert = detect_regression(field, values) or ""
+                ppa_values = _aligned_ppa_values(points, ppa_groups.get(_ALL_KEY, []))
+                latest_signoff = signoff_groups.get(_ALL_KEY)
+                alert = annotate_alert(field, values, ppa_values, latest_signoff) or ""
                 print(
                     f"  {field:<35} {min(values):>10.4g} {max(values):>10.4g} "
                     f"{values[-1]:>10.4g}  {alert}"
@@ -492,6 +573,7 @@ def main() -> None:
     group_by: str | None = args.group_by
 
     domain_series: dict[str, SeriesMap] = {}
+    latest_signoff_by_domain: dict[str, dict[str, bool]] = {}
     total_runs = 0
     all_design_records: list[dict] = []  # for helpful filter-miss error messages
 
@@ -513,6 +595,7 @@ def main() -> None:
         series = extract_series(filtered, domain, args.metric, group_by)
         if series:
             domain_series[domain] = series
+            latest_signoff_by_domain[domain] = extract_latest_signoff(filtered, group_by)
             total_runs += len(filtered)
 
     if not domain_series:
@@ -559,7 +642,13 @@ def main() -> None:
     if args.metric:
         print(f"Metric filter: {args.metric}")
 
-    rows = print_table(args.design, domain_series, args.min_runs, group_by)
+    rows = print_table(
+        args.design,
+        domain_series,
+        args.min_runs,
+        group_by,
+        latest_signoff_by_domain=latest_signoff_by_domain,
+    )
 
     if rows == 0:
         print(
