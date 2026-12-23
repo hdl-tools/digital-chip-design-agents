@@ -261,6 +261,41 @@ def extract_latest_signoff(
     }
 
 
+def extract_signoff_by_timestamp(
+    records: list[dict],
+    group_by: str | None,
+) -> dict[str, dict[str, bool]]:
+    """Return {group_key: {timestamp: signoff_achieved}} for records with non-empty timestamps."""
+    by_group: dict[str, dict[str, bool]] = defaultdict(dict)
+    for rec in records:
+        ts = rec.get("timestamp")
+        if not isinstance(ts, str) or not ts:
+            continue
+        gk = _group_key_for(rec, group_by)
+        achieved = rec.get("signoff_achieved") is True
+        if ts in by_group[gk]:
+            by_group[gk][ts] = by_group[gk][ts] and achieved
+        else:
+            by_group[gk][ts] = achieved
+    return dict(by_group)
+
+
+def _resolve_signoff(
+    signoff_groups: dict[str, bool | dict[str, bool]],
+    gk: str,
+    ts: str,
+) -> bool | None:
+    """Resolve signoff_achieved for (group_key, timestamp), supporting legacy {group_key: bool}."""
+    entry = signoff_groups.get(gk)
+    if isinstance(entry, dict):
+        if not ts:
+            return None
+        return entry.get(ts)
+    if isinstance(entry, bool):
+        return entry
+    return None
+
+
 def detect_regression(field: str, values: list[float]) -> str | None:
     """
     Return a warning string if the last value is worse than the previous,
@@ -314,10 +349,13 @@ def _aligned_ppa_values(
     points: list[tuple[str, float]],
     ppa_points: list[tuple[str, float]],
 ) -> list[float] | None:
-    """Return ppa_score values if the latest two points align with the metric's latest two runs."""
+    """Return ppa_score values if the latest two points align on non-empty timestamps."""
     if len(points) < 2 or len(ppa_points) < 2:
         return None
-    if ppa_points[-1][0] != points[-1][0] or ppa_points[-2][0] != points[-2][0]:
+    ts_prev, ts_last = points[-2][0], points[-1][0]
+    if not ts_prev or not ts_last:
+        return None
+    if ppa_points[-1][0] != ts_last or ppa_points[-2][0] != ts_prev:
         return None
     return [v for _, v in ppa_points]
 
@@ -327,7 +365,8 @@ def print_table(
     domain_series: dict[str, SeriesMap],
     min_runs: int,
     group_by: str | None,
-    latest_signoff_by_domain: dict[str, dict[str, bool]] | None = None,
+    latest_signoff_by_domain: dict[str, dict[str, bool | dict[str, bool]]] | None = None,
+    ppa_series_by_domain: dict[str, dict[str, list[tuple[str, float]]]] | None = None,
 ) -> int:
     """Print the QoR trend table. Returns number of rows printed."""
     rows = 0
@@ -357,7 +396,11 @@ def print_table(
         print(f"Domain: {domain}  |  Design: {design}  |  Runs: {run_count}")
         print(f"{'='*72}")
 
-        ppa_groups = series.get("ppa_score", {})
+        ppa_groups = series.get("ppa_score")
+        if ppa_groups is None and ppa_series_by_domain is not None:
+            ppa_groups = ppa_series_by_domain.get(domain, {})
+        if ppa_groups is None:
+            ppa_groups = {}
         signoff_groups = (latest_signoff_by_domain or {}).get(domain, {})
 
         if group_by:
@@ -371,7 +414,7 @@ def print_table(
                     if not values:
                         continue
                     ppa_values = _aligned_ppa_values(points, ppa_groups.get(gk, []))
-                    latest_signoff = signoff_groups.get(gk)
+                    latest_signoff = _resolve_signoff(signoff_groups, gk, points[-1][0])
                     alert = annotate_alert(field, values, ppa_values, latest_signoff) or ""
                     print(
                         f"  {gk:<20} {field:<28} {min(values):>8.4g} {max(values):>8.4g} "
@@ -387,7 +430,7 @@ def print_table(
                 if not values:
                     continue
                 ppa_values = _aligned_ppa_values(points, ppa_groups.get(_ALL_KEY, []))
-                latest_signoff = signoff_groups.get(_ALL_KEY)
+                latest_signoff = _resolve_signoff(signoff_groups, _ALL_KEY, points[-1][0])
                 alert = annotate_alert(field, values, ppa_values, latest_signoff) or ""
                 print(
                     f"  {field:<35} {min(values):>10.4g} {max(values):>10.4g} "
@@ -573,7 +616,8 @@ def main() -> None:
     group_by: str | None = args.group_by
 
     domain_series: dict[str, SeriesMap] = {}
-    latest_signoff_by_domain: dict[str, dict[str, bool]] = {}
+    latest_signoff_by_domain: dict[str, dict[str, dict[str, bool]]] = {}
+    ppa_series_by_domain: dict[str, dict[str, list[tuple[str, float]]]] = {}
     total_runs = 0
     all_design_records: list[dict] = []  # for helpful filter-miss error messages
 
@@ -595,7 +639,11 @@ def main() -> None:
         series = extract_series(filtered, domain, args.metric, group_by)
         if series:
             domain_series[domain] = series
-            latest_signoff_by_domain[domain] = extract_latest_signoff(filtered, group_by)
+            latest_signoff_by_domain[domain] = extract_signoff_by_timestamp(filtered, group_by)
+            if args.metric and args.metric != "ppa_score":
+                ppa_only = extract_series(filtered, domain, "ppa_score", group_by)
+                if "ppa_score" in ppa_only:
+                    ppa_series_by_domain[domain] = ppa_only["ppa_score"]
             total_runs += len(filtered)
 
     if not domain_series:
@@ -648,6 +696,7 @@ def main() -> None:
         args.min_runs,
         group_by,
         latest_signoff_by_domain=latest_signoff_by_domain,
+        ppa_series_by_domain=ppa_series_by_domain,
     )
 
     if rows == 0:

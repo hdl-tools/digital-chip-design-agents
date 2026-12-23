@@ -64,6 +64,12 @@ def _metric(run: dict[str, Any], key: str) -> Any:
     return run.get(key)
 
 
+def _area_um2(run: dict[str, Any]) -> Any:
+    """Read area_um2, falling back to stdcell_area_um2 (e.g. raw wrap-openroad.sh JSON)."""
+    val = _metric(run, "area_um2")
+    return val if val is not None else _metric(run, "stdcell_area_um2")
+
+
 def _flag(run: dict[str, Any], key: str, default: Any = None) -> Any:
     """Read a candidate-level status/flag from top-level run, then metrics, then summary."""
     if key in run:
@@ -254,10 +260,9 @@ def load_orfs_candidate(
     tns_ns = stage_data.get(f"{prefix}timing__setup__tns")
     hold_wns_ns = stage_data.get(f"{prefix}timing__hold__ws")
 
-    stdcell_area = stage_data.get(
-        f"{prefix}design__instance__area__stdcell",
-        stage_data.get(f"{prefix}design__instance__area"),
-    )
+    stdcell_area = stage_data.get(f"{prefix}design__instance__area__stdcell")
+    if stdcell_area is None:
+        stdcell_area = stage_data.get(f"{prefix}design__instance__area")
     die_area = stage_data.get(f"{prefix}design__die__area")
     core_area = stage_data.get(f"{prefix}design__core__area")
     area_um2 = die_area if area_metric == "die" else stdcell_area
@@ -405,7 +410,7 @@ def _check_ppa_feasibility(
         elif float(hold_wns) < hold_target:
             violations.append(f"hold_wns:{float(hold_wns):.3f}ns < {hold_target:.3f}ns")
 
-    area = _metric(run, "area_um2")
+    area = _area_um2(run)
     area_max = _get_area_max(constraints)
     if area is None:
         violations.append("missing:area_um2")
@@ -447,7 +452,7 @@ def _check_architecture_feasibility(
     elif clk_mhz is not None and float(freq) < clk_mhz:
         violations.append(f"freq:{float(freq):.2f}MHz < {clk_mhz:.2f}MHz")
 
-    area = _metric(run, "area_um2")
+    area = _area_um2(run)
     area_max = _get_area_max(constraints)
     if area is None:
         violations.append("missing:area_um2")
@@ -519,7 +524,7 @@ def _check_hls_feasibility(
     elif target_ii is not None:
         violations.append("missing:ii_cycles")
 
-    area = _metric(run, "area_um2")
+    area = _area_um2(run)
     area_max = _get_area_max(constraints)
     if area is not None:
         if not _is_finite_num(area) or float(area) <= 0.0:
@@ -575,25 +580,33 @@ def _normalize_run_metrics(
         else:
             fmax_in = _metric(run, "fmax_mhz")
             m["fmax_mhz"] = float(fmax_in) if _is_finite_num(fmax_in) else None
-        for key in ("tns_ns", "hold_wns_ns", "area_um2", "power_mw", "drc_violations"):
+        for key in ("tns_ns", "hold_wns_ns", "power_mw", "drc_violations"):
             if key not in m:
                 val = _metric(run, key)
                 if val is not None:
                     m[key] = val
+        if m.get("area_um2") is None:
+            area = _area_um2(run)
+            if area is not None:
+                m["area_um2"] = float(area) if _is_finite_num(area) else area
     elif domain == "architecture":
         freq = _metric(run, "freq_mhz")
         if freq is None:
             freq = _metric(run, "fmax_mhz")
         m["freq_mhz"] = float(freq) if _is_finite_num(freq) else None
         m["fmax_mhz"] = m["freq_mhz"]
-        for key in ("area_um2", "power_mw"):
-            val = _metric(run, key)
-            m[key] = float(val) if _is_finite_num(val) else None
+        area = _area_um2(run)
+        m["area_um2"] = float(area) if _is_finite_num(area) else None
+        power = _metric(run, "power_mw")
+        m["power_mw"] = float(power) if _is_finite_num(power) else None
     else:  # hls
-        for key in ("latency_cycles", "area_um2", "dsp_count", "lut_count", "power_mw", "fmax_mhz", "latch_count"):
+        for key in ("latency_cycles", "dsp_count", "lut_count", "power_mw", "fmax_mhz", "latch_count"):
             val = _metric(run, key)
             if val is not None:
                 m[key] = float(val) if _is_finite_num(val) else val
+        area = _area_um2(run)
+        if area is not None:
+            m["area_um2"] = float(area) if _is_finite_num(area) else area
         ii = _hls_ii(run)
         if ii is not None:
             m["ii_cycles"] = float(ii) if _is_finite_num(ii) else ii
@@ -1061,7 +1074,7 @@ def _violation_severities(
                 sev["hold_wns"] = hold_target - float(hold)
         binary_broken["hold"] = hold_bad
 
-        area = _metric(run, "area_um2")
+        area = _area_um2(run)
         area_max = _get_area_max(constraints)
         if area is None or not _is_finite_num(area) or float(area) <= 0.0:
             binary_broken["missing_area"] = True
@@ -1092,7 +1105,7 @@ def _violation_severities(
         elif clk_mhz is not None and float(freq) < clk_mhz:
             sev["freq"] = clk_mhz - float(freq)
 
-        area = _metric(run, "area_um2")
+        area = _area_um2(run)
         area_max = _get_area_max(constraints)
         if area is None or not _is_finite_num(area) or float(area) <= 0.0:
             binary_broken["missing_area"] = True
@@ -1123,31 +1136,45 @@ def _violation_severities(
 
         target_lat = _get_hls_target(constraints, "target_latency_cycles")
         lat = _metric(run, "latency_cycles")
-        if target_lat is not None:
-            if lat is None or not _is_finite_num(lat) or float(lat) <= 0.0:
-                binary_broken["missing_latency"] = True
-                sev["latency_cycles"] = float("inf")
-            elif float(lat) > target_lat:
+        if lat is not None:
+            if not _is_finite_num(lat) or float(lat) <= 0.0:
+                binary_broken["invalid_latency_cycles"] = True
+                sev["invalid_latency_cycles"] = float("inf")
+            elif target_lat is not None and float(lat) > target_lat:
                 sev["latency_cycles"] = float(lat) - target_lat
+        elif target_lat is not None:
+            binary_broken["missing_latency"] = True
+            sev["latency_cycles"] = float("inf")
 
         target_ii = _get_hls_target(constraints, "target_ii")
         ii = _hls_ii(run)
-        if target_ii is not None:
-            if ii is None or not _is_finite_num(ii) or float(ii) <= 0.0:
-                binary_broken["missing_ii"] = True
-                sev["ii_cycles"] = float("inf")
-            elif float(ii) > target_ii:
+        if ii is not None:
+            if not _is_finite_num(ii) or float(ii) <= 0.0:
+                binary_broken["invalid_ii_cycles"] = True
+                sev["invalid_ii_cycles"] = float("inf")
+            elif target_ii is not None and float(ii) > target_ii:
                 sev["ii_cycles"] = float(ii) - target_ii
+        elif target_ii is not None:
+            binary_broken["missing_ii"] = True
+            sev["ii_cycles"] = float("inf")
 
-        area = _metric(run, "area_um2")
+        area = _area_um2(run)
         area_max = _get_area_max(constraints)
-        if area is not None and area_max is not None and not comparison_run and _is_finite_num(area) and float(area) > area_max:
-            sev["area"] = float(area) - area_max
+        if area is not None:
+            if not _is_finite_num(area) or float(area) <= 0.0:
+                binary_broken["invalid_area_um2"] = True
+                sev["invalid_area_um2"] = float("inf")
+            elif area_max is not None and not comparison_run and float(area) > area_max:
+                sev["area"] = float(area) - area_max
 
         power = _metric(run, "power_mw")
         power_max = _get_power_max(constraints)
-        if power is not None and power_max is not None and not comparison_run and _is_finite_num(power) and float(power) > power_max:
-            sev["power"] = float(power) - power_max
+        if power is not None:
+            if not _is_finite_num(power) or float(power) < 0.0:
+                binary_broken["invalid_power_mw"] = True
+                sev["invalid_power_mw"] = float("inf")
+            elif power_max is not None and not comparison_run and float(power) > power_max:
+                sev["power"] = float(power) - power_max
 
     return sev, binary_broken
 

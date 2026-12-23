@@ -190,13 +190,13 @@ def _fmax(clk_ns: float, wns_ns: Any) -> float | None:
 
 def _extract_proxy(metrics_raw: dict[str, Any], prefix: str, clk_period_ns: float) -> dict[str, Any]:
     wns_ns = metrics_raw.get(f"{prefix}timing__setup__ws")
+    area_um2 = metrics_raw.get(f"{prefix}design__instance__area__stdcell")
+    if area_um2 is None:
+        area_um2 = metrics_raw.get(f"{prefix}design__instance__area")
     return {
         "wns_ns": wns_ns,
         "fmax_mhz": _fmax(clk_period_ns, wns_ns),
-        "area_um2": metrics_raw.get(
-            f"{prefix}design__instance__area__stdcell",
-            metrics_raw.get(f"{prefix}design__instance__area"),
-        ),
+        "area_um2": area_um2,
         "power_mw": _mw(metrics_raw.get(f"{prefix}power__total")),
     }
 
@@ -226,10 +226,9 @@ def parse_orfs_metrics(
     wns_ns = metrics_raw.get(f"{prefix}timing__setup__ws")
     tns_ns = metrics_raw.get(f"{prefix}timing__setup__tns")
     hold_wns_ns = metrics_raw.get(f"{prefix}timing__hold__ws")
-    stdcell_area_um2 = metrics_raw.get(
-        f"{prefix}design__instance__area__stdcell",
-        metrics_raw.get(f"{prefix}design__instance__area"),
-    )
+    stdcell_area_um2 = metrics_raw.get(f"{prefix}design__instance__area__stdcell")
+    if stdcell_area_um2 is None:
+        stdcell_area_um2 = metrics_raw.get(f"{prefix}design__instance__area")
     cells = metrics_raw.get(f"{prefix}design__instance__count__stdcell")
     util_pct = metrics_raw.get(f"{prefix}design__instance__utilization")
     if isinstance(util_pct, (int, float)) and not isinstance(util_pct, bool) and util_pct <= 1.0:

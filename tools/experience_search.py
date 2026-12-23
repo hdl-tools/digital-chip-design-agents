@@ -459,7 +459,8 @@ def query_experiences(
     weighted: list[tuple[dict, float, list[str], float]] = []
     for rec, raw_score, matched in scored:
         mult = outcome_multiplier(rec) if outcome_weight else 1.0
-        weighted.append((rec, raw_score * mult, matched, mult))
+        adj_score = raw_score * mult if raw_score >= 0 else raw_score / mult
+        weighted.append((rec, adj_score, matched, mult))
 
     # Sort by score desc, tie-break newest timestamp first.
     weighted.sort(key=lambda t: (t[1], t[0].get("timestamp") or ""), reverse=True)

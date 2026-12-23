@@ -703,3 +703,155 @@ def test_mac16_sky130hd_baseline_reproduces_feasibility_and_winners():
     assert bundle["constraints"]["clock"]["clk_mhz"] == 125.0
     assert bundle["constraints"]["objective"]["mode"] == "weighted"
     assert all(r.get("log_path") is None for r in bundle["runs"])
+
+
+def test_raw_wrap_openroad_json_scores_in_evaluate_and_compare_prev(ppa_score, tmp_path):
+    constraints = _base_constraints(
+        objective={"mode": "weighted", "profile": "low_power", "min_fidelity": "cts_proxy"}
+    )
+    prev_wrap = {
+        "tool": "openroad",
+        "exit_code": 0,
+        "status": "PASS",
+        "verified": True,
+        "summary": {
+            "wns_ns": 0.40,
+            "tns_ns": 0.0,
+            "hold_wns_ns": 0.25,
+            "stdcell_area_um2": 15000.0,
+            "power_mw": 2.4,
+            "drc_violations": 0,
+            "progress_messages": ["[INFO] done"],
+            "error_count": 0,
+            "warning_count": 0,
+        },
+        "errors": [],
+        "warnings": [],
+        "raw_log": "/tmp/openroad-prev.log",
+    }
+    curr_wrap = {
+        "tool": "openroad",
+        "exit_code": 0,
+        "status": "PASS",
+        "verified": True,
+        "summary": {
+            "wns_ns": 0.65,
+            "tns_ns": 0.0,
+            "hold_wns_ns": 0.30,
+            "stdcell_area_um2": 14200.0,
+            "power_mw": 1.8,
+            "drc_violations": 0,
+            "progress_messages": ["[INFO] done"],
+            "error_count": 0,
+            "warning_count": 0,
+        },
+        "errors": [],
+        "warnings": [],
+        "raw_log": "/tmp/openroad-curr.log",
+    }
+
+    # evaluate_candidates scores both raw wrapper payloads cleanly
+    eval_res = ppa_score.evaluate_candidates([prev_wrap, curr_wrap], constraints, domain="ppa")
+    assert eval_res["feasible_count"] == 2
+    assert eval_res["winner"] == "candidate_1"
+    for entry in eval_res["ranked"]:
+        assert entry["feasible"] is True
+        assert entry["metrics"]["area_um2"] in (15000.0, 14200.0)
+        assert entry["scoring"] is not None
+        assert entry["scoring"]["utility_score"] is not None
+
+    # compare_prev works directly on raw wrapper payloads
+    cmp_res = ppa_score.compare_prev(prev_wrap, curr_wrap, constraints, domain="ppa")
+    assert cmp_res["verdict"] == "improved"
+    assert cmp_res["prev"]["feasible"] is True
+    assert cmp_res["curr"]["feasible"] is True
+    assert cmp_res["deltas"]["area_um2"] == pytest.approx(-800.0)
+    assert cmp_res["deltas"]["power_mw"] == pytest.approx(-0.6)
+
+    # End-to-end CLI with --design-state and raw wrap-openroad.sh JSON files
+    ds_path = tmp_path / "design_state.json"
+    prev_path = tmp_path / "prev_or.json"
+    curr_path = tmp_path / "curr_or.json"
+    ds_path.write_text(json.dumps({"format_version": "1.5", "constraints": constraints}), encoding="utf-8")
+    prev_path.write_text(json.dumps(prev_wrap), encoding="utf-8")
+    curr_path.write_text(json.dumps(curr_wrap), encoding="utf-8")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(PPA_SCORE_CLI),
+            "--design-state",
+            str(ds_path),
+            "--compare-prev",
+            str(prev_path),
+            "--curr",
+            str(curr_path),
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    cli_cmp = json.loads(proc.stdout)
+    assert cli_cmp["verdict"] == "improved"
+    assert cli_cmp["curr"]["metrics"]["area_um2"] == pytest.approx(14200.0)
+
+    # Also verify explicit None stdcell area falls back to design__instance__area in ORFS loader
+    base_dir = tmp_path / "orfs_null_stdcell" / "logs" / "sky130hd" / "blk" / "base"
+    base_dir.mkdir(parents=True)
+    (base_dir / "4_1_cts.json").write_text(
+        json.dumps(
+            {
+                "cts__timing__setup__ws": 0.5,
+                "cts__design__instance__area__stdcell": None,
+                "cts__design__instance__area": 9876.5,
+                "cts__power__total": 0.002,
+            }
+        ),
+        encoding="utf-8",
+    )
+    loaded = ppa_score.load_orfs_candidate(
+        "blk", tmp_path / "orfs_null_stdcell", fidelity="cts_proxy", clk_mhz=125.0
+    )
+    assert loaded["metrics"]["area_um2"] == pytest.approx(9876.5)
+
+
+def test_hls_compare_prev_invalid_metric_regresses_even_without_budget(ppa_score):
+    constraints = {
+        "clock": {"clk_mhz": 200.0},
+        "hls": {"target_latency_cycles": 100},
+        "objective": {"mode": "weighted", "profile": "balanced", "min_fidelity": "cts_proxy"},
+    }
+    prev_run = {
+        "name": "prev_hls",
+        "verified": True,
+        "fidelity": "signoff",
+        "metrics": {"cosim_match": True, "latch_count": 0, "latency_cycles": 120},
+    }
+    curr_bad_area = {
+        "name": "curr_bad_area",
+        "verified": True,
+        "fidelity": "signoff",
+        "metrics": {"cosim_match": True, "latch_count": 0, "latency_cycles": 50, "area_um2": -10},
+    }
+    res_area = ppa_score.compare_prev(prev_run, curr_bad_area, constraints, domain="hls")
+    assert res_area["prev"]["feasible"] is False
+    assert res_area["curr"]["feasible"] is False
+    assert res_area["verdict"] == "regressed"
+
+    # Also verify negative power_mw and non-positive ii_cycles with no targets/budgets
+    curr_bad_power = {
+        "name": "curr_bad_power",
+        "verified": True,
+        "fidelity": "signoff",
+        "metrics": {"cosim_match": True, "latch_count": 0, "latency_cycles": 50, "power_mw": -0.5},
+    }
+    assert ppa_score.compare_prev(prev_run, curr_bad_power, constraints, domain="hls")["verdict"] == "regressed"
+
+    curr_bad_ii = {
+        "name": "curr_bad_ii",
+        "verified": True,
+        "fidelity": "signoff",
+        "metrics": {"cosim_match": True, "latch_count": 0, "latency_cycles": 50, "ii_cycles": 0},
+    }
+    assert ppa_score.compare_prev(prev_run, curr_bad_ii, constraints, domain="hls")["verdict"] == "regressed"
+

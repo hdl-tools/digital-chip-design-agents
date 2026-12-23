@@ -380,3 +380,96 @@ def test_print_table_and_cli_annotate_tradeoff(qor_trends, tmp_path, capsys):
     assert res.returncode == 0, res.stderr
     assert "TRADEOFF (area_um2 regressed, ppa_score improved: 0.3 -> 0.42)" in res.stdout
     assert "REGRESSION: 2e+04 -> 2.5e+04 (higher is worse)" in res.stdout
+
+
+def test_partial_later_signed_off_run_does_not_mask_earlier_failed_signoff(qor_trends, tmp_path):
+    """A newer partial run omitting area_um2/ppa_score with signoff_achieved=True must not
+    downgrade an earlier un-signed-off run's area_um2 REGRESSION to TRADEOFF."""
+    mem = tmp_path / "memory"
+    (mem / "synthesis").mkdir(parents=True)
+    recs = [
+        {
+            "timestamp": "2026-01-01T00:00:00Z",
+            "domain": "synthesis",
+            "design_name": "demo_cpu",
+            "pdk": "sky130",
+            "tool_used": "yosys",
+            "signoff_achieved": True,
+            "key_metrics": {"area_um2": 12866, "ppa_score": 0.30, "wns_ns": 0.1},
+        },
+        {
+            "timestamp": "2026-01-02T00:00:00Z",
+            "domain": "synthesis",
+            "design_name": "demo_cpu",
+            "pdk": "sky130",
+            "tool_used": "yosys",
+            "signoff_achieved": False,
+            "key_metrics": {"area_um2": 16070, "ppa_score": 0.42, "wns_ns": 0.2},
+        },
+        {
+            "timestamp": "2026-01-03T00:00:00Z",
+            "domain": "synthesis",
+            "design_name": "demo_cpu",
+            "pdk": "sky130",
+            "tool_used": "yosys",
+            "signoff_achieved": True,
+            # Partial run: omits area_um2 and ppa_score
+            "key_metrics": {"wns_ns": 0.3},
+        },
+    ]
+    (mem / "synthesis" / "experiences.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in recs) + "\n"
+    )
+    res = _run("--design", "demo_cpu", "--domain", "synthesis", "--memory-root", str(mem))
+    assert res.returncode == 0, res.stderr
+    assert "REGRESSION: 1.29e+04 -> 1.61e+04 (higher is worse)" in res.stdout
+    assert "TRADEOFF" not in res.stdout
+
+    # Empty timestamps must not align in _aligned_ppa_values.
+    assert qor_trends._aligned_ppa_values([("", 10.0), ("", 20.0)], [("", 0.3), ("", 0.5)]) is None
+
+
+def test_cli_metric_filter_still_annotates_tradeoff_without_extra_ppa_row(tmp_path):
+    """--metric area_um2 should still emit TRADEOFF using auxiliary ppa_score without
+    printing an unrequested ppa_score row."""
+    mem = tmp_path / "memory"
+    (mem / "synthesis").mkdir(parents=True)
+    recs = [
+        {
+            "timestamp": "2026-01-01T00:00:00Z",
+            "domain": "synthesis",
+            "design_name": "demo_cpu",
+            "pdk": "sky130",
+            "tool_used": "yosys",
+            "signoff_achieved": True,
+            "key_metrics": {"area_um2": 12866, "ppa_score": 0.30},
+        },
+        {
+            "timestamp": "2026-01-02T00:00:00Z",
+            "domain": "synthesis",
+            "design_name": "demo_cpu",
+            "pdk": "sky130",
+            "tool_used": "yosys",
+            "signoff_achieved": True,
+            "key_metrics": {"area_um2": 16070, "ppa_score": 0.42},
+        },
+    ]
+    (mem / "synthesis" / "experiences.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in recs) + "\n"
+    )
+    res = _run(
+        "--design", "demo_cpu",
+        "--domain", "synthesis",
+        "--metric", "area_um2",
+        "--memory-root", str(mem),
+    )
+    assert res.returncode == 0, res.stderr
+    assert "TRADEOFF (area_um2 regressed, ppa_score improved: 0.3 -> 0.42)" in res.stdout
+    # Ensure no unrequested ppa_score table row was printed (only area_um2 row exists).
+    data_rows = [
+        line for line in res.stdout.splitlines()
+        if line.startswith("  ") and not line.startswith("  Metric") and not line.startswith("  ---")
+    ]
+    assert len(data_rows) == 1
+    assert data_rows[0].lstrip().startswith("area_um2")
+

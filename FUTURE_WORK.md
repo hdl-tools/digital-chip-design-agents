@@ -413,7 +413,7 @@ item 5 (central design state) for the cross-domain handoff.
 - **Constraints objective & fidelity schema** — `docs/design_state.schema.json` adds optional
   `$defs.fidelityLevel` (`analytical_est < mcpat_est < floorplan_proxy < cts_proxy < signoff`),
   `$defs.constraintsObjective` (`mode: satisfice | pareto | weighted`, `profile`, `weights`,
-  `min_fidelity`, `pareto_frontier_limit`), and optional scoring metadata on `$defs.archCandidate`,
+  `min_fidelity`), and optional scoring metadata on `$defs.archCandidate`,
   preserving backward compatibility with `format_version: "1.5"` (absent `objective` defaults to
   `satisfice`).
 - **Deterministic stdlib PPA scorer** — `tools/ppa_score.py` enforces hard feasibility gates
@@ -422,7 +422,7 @@ item 5 (central design state) for the cross-domain handoff.
   `--compare-prev` / `--curr` retry verdict table.
 - **Wrapper telemetry & agent rules** — `wrap-openroad.sh` and `wrap-opensta.sh` extract power
   (`power_mw` + internal/switching/leakage) and `hold_wns_ns`; `tools/agent_shared_sections.md`
-  (synced across all 16 orchestrators) and PPA-bearing domain plugins (`architecture`, `synthesis`,
+  (synced across all 15 domain orchestrators) and PPA-bearing domain plugins (`architecture`, `synthesis`,
   `physical-design`, `sta`, `hls`, `rtl-design`, `fpga`, `memory-ip`) adopt objective-aware retry
   gating and the two-fidelity (`cts_proxy` screen → `signoff` confirm) workflow.
 - **Outcome-weighted memory & QoR trending** — `distill.py` summarizes PPA outcome stats and

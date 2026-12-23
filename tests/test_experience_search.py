@@ -367,3 +367,49 @@ def test_outcome_multiplier_handles_missing_and_malformed_fields(experience_sear
     assert om({"signoff_achieved": True, "key_metrics": {"qor_delta": 0.9}}) == 1.25
     assert om({"signoff_achieved": True, "key_metrics": {"qor_delta": -0.9}}) == 0.75
     assert om({"signoff_achieved": False}) == 0.65
+
+
+def test_negative_cosine_similarity_preserves_outcome_ordering(
+    experience_search, tmp_path, monkeypatch
+):
+    """When an embedding backend yields negative cosine similarity, outcome weighting
+    must divide negative scores by mult so signed-off records still rank above failed ones."""
+    mem = tmp_path / "memory"
+    write_experiences(mem, "synthesis", _outcome_pair_records())
+
+    class NegCosineStub(experience_search.EmbeddingBackend):
+        name = "embedding"
+        model = "neg-stub-v1"
+        dim = 2
+
+        def embed(self, texts):
+            # Query gets [1, 0]; all candidate records get [-0.5, sqrt(3)/2] -> cos = -0.5.
+            vecs = []
+            for t in texts:
+                if t == "negative cosine probe":
+                    vecs.append([1.0, 0.0])
+                else:
+                    vecs.append([-0.5, 0.8660254037844386])
+            return vecs
+
+    monkeypatch.setattr(experience_search, "get_embedding_backend", lambda: NegCosineStub())
+
+    out = experience_search.query_experiences(
+        "synthesis",
+        "negative cosine probe",
+        memory_root=mem,
+        backend="embedding",
+        min_records_threshold=1,
+        outcome_weight=True,
+    )
+    assert out["backend"] == "embedding"
+    assert len(out["results"]) == 2
+    first, second = out["results"]
+    assert first["run_id"] == "run_signed_off"
+    assert second["run_id"] == "run_failed"
+    assert first["score"] < 0 and second["score"] < 0
+    assert first["score"] > second["score"]
+    # -0.5 / 1.2 = -0.4167 vs -0.5 / 0.585 = -0.8547
+    assert first["score"] == round(-0.5 / 1.2, 4)
+    assert second["score"] == round(-0.5 / 0.585, 4)
+
