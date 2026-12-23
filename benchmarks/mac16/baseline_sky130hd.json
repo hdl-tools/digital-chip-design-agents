@@ -1,0 +1,267 @@
+{
+  "platform": "sky130hd",
+  "image": "openroad/orfs:latest",
+  "constraints": {
+    "clock": {
+      "clk_mhz": 125.0
+    },
+    "timing": {
+      "wns_ns_target": 0,
+      "tns_ns_target": 0,
+      "hold_wns_ns_target": 0
+    },
+    "area": {
+      "area_um2": 30000.0
+    },
+    "power": {
+      "power_mw": 5.0
+    },
+    "objective": {
+      "mode": "weighted",
+      "profile": "balanced",
+      "min_fidelity": "cts_proxy"
+    }
+  },
+  "runs": [
+    {
+      "name": "mac16_1stage_default",
+      "rtl": "mac16_1stage.v",
+      "latency_cycles": 1,
+      "knobs": {
+        "core_util": 40,
+        "abc_area": 0
+      },
+      "description": "1-stage combinational 16x16 MAC (min area/latency)",
+      "clock_ns": 8.0,
+      "fidelity": "signoff",
+      "exit_code": 0,
+      "runtime_s": 169.97,
+      "verified": true,
+      "functional_pass": true,
+      "metrics": {
+        "wns_ns": -0.445245,
+        "tns_ns": -2.25967,
+        "hold_wns_ns": 0.567216,
+        "fmax_mhz": 118.41,
+        "area_um2": 13965.9,
+        "cells": 1631,
+        "util_pct": 51.96,
+        "power_mw": 1.68795,
+        "power_breakdown_mw": {
+          "internal": 0.95127,
+          "switching": 0.73667,
+          "leakage": 6.4e-06
+        },
+        "drc_violations": 0,
+        "wirelength_um": 26107
+      },
+      "proxies": {
+        "floorplan": {
+          "wns_ns": -0.225427,
+          "fmax_mhz": 121.57,
+          "area_um2": 11188.2,
+          "power_mw": 0.95967
+        },
+        "cts": {
+          "wns_ns": -0.472638,
+          "fmax_mhz": 118.03,
+          "area_um2": 13690.6,
+          "power_mw": 1.66716
+        }
+      },
+      "log_path": null
+    },
+    {
+      "name": "mac16_2stage_default",
+      "rtl": "mac16_2stage.v",
+      "latency_cycles": 2,
+      "knobs": {
+        "core_util": 40,
+        "abc_area": 0
+      },
+      "description": "2-stage pipelined MAC, timing-focused synth",
+      "clock_ns": 8.0,
+      "fidelity": "signoff",
+      "exit_code": 0,
+      "runtime_s": 104.89,
+      "verified": true,
+      "functional_pass": true,
+      "metrics": {
+        "wns_ns": 0.574022,
+        "tns_ns": 0,
+        "hold_wns_ns": 0.479106,
+        "fmax_mhz": 134.66,
+        "area_um2": 12866.1,
+        "cells": 1602,
+        "util_pct": 44.47,
+        "power_mw": 1.7469,
+        "power_breakdown_mw": {
+          "internal": 1.01517,
+          "switching": 0.73172,
+          "leakage": 5.9e-06
+        },
+        "drc_violations": 0,
+        "wirelength_um": 27217
+      },
+      "proxies": {
+        "floorplan": {
+          "wns_ns": 1.10642,
+          "fmax_mhz": 145.06,
+          "area_um2": 11865.1,
+          "power_mw": 1.13684
+        },
+        "cts": {
+          "wns_ns": 0.542204,
+          "fmax_mhz": 134.09,
+          "area_um2": 12866.1,
+          "power_mw": 1.77071
+        }
+      },
+      "log_path": null
+    },
+    {
+      "name": "mac16_2stage_area_opt",
+      "rtl": "mac16_2stage.v",
+      "latency_cycles": 2,
+      "knobs": {
+        "core_util": 55,
+        "abc_area": 1
+      },
+      "description": "2-stage pipelined MAC, area-focused synth + denser floorplan",
+      "clock_ns": 8.0,
+      "fidelity": "signoff",
+      "exit_code": 0,
+      "runtime_s": 158.9,
+      "verified": true,
+      "functional_pass": true,
+      "metrics": {
+        "wns_ns": 0.78464,
+        "tns_ns": 0,
+        "hold_wns_ns": 0.517689,
+        "fmax_mhz": 138.59,
+        "area_um2": 14288.7,
+        "cells": 2224,
+        "util_pct": 60.16,
+        "power_mw": 1.95806,
+        "power_breakdown_mw": {
+          "internal": 1.06627,
+          "switching": 0.89178,
+          "leakage": 9.1e-06
+        },
+        "drc_violations": 0,
+        "wirelength_um": 36380
+      },
+      "proxies": {
+        "floorplan": {
+          "wns_ns": 1.5629,
+          "fmax_mhz": 155.35,
+          "area_um2": 13446.6,
+          "power_mw": 1.20699
+        },
+        "cts": {
+          "wns_ns": 0.842756,
+          "fmax_mhz": 139.72,
+          "area_um2": 14288.7,
+          "power_mw": 1.97446
+        }
+      },
+      "log_path": null
+    },
+    {
+      "name": "mac16_3stage_default",
+      "rtl": "mac16_3stage.v",
+      "latency_cycles": 3,
+      "knobs": {
+        "core_util": 40,
+        "abc_area": 0
+      },
+      "description": "3-stage split-8x8 MAC, timing-focused synth (max Fmax)",
+      "clock_ns": 8.0,
+      "fidelity": "signoff",
+      "exit_code": 0,
+      "runtime_s": 121.54,
+      "verified": true,
+      "functional_pass": true,
+      "metrics": {
+        "wns_ns": 1.9636,
+        "tns_ns": 0,
+        "hold_wns_ns": 0.337142,
+        "fmax_mhz": 165.66,
+        "area_um2": 16070.4,
+        "cells": 1953,
+        "util_pct": 44.75,
+        "power_mw": 2.76687,
+        "power_breakdown_mw": {
+          "internal": 1.76601,
+          "switching": 1.00085,
+          "leakage": 7.7e-06
+        },
+        "drc_violations": 0,
+        "wirelength_um": 31068
+      },
+      "proxies": {
+        "floorplan": {
+          "wns_ns": 2.4736,
+          "fmax_mhz": 180.95,
+          "area_um2": 14726.6,
+          "power_mw": 1.68184
+        },
+        "cts": {
+          "wns_ns": 1.9844,
+          "fmax_mhz": 166.23,
+          "area_um2": 16070.4,
+          "power_mw": 2.80566
+        }
+      },
+      "log_path": null
+    },
+    {
+      "name": "mac16_3stage_area_opt",
+      "rtl": "mac16_3stage.v",
+      "latency_cycles": 3,
+      "knobs": {
+        "core_util": 55,
+        "abc_area": 1
+      },
+      "description": "3-stage split-8x8 MAC, area-focused synth + denser floorplan",
+      "clock_ns": 8.0,
+      "fidelity": "signoff",
+      "exit_code": 0,
+      "runtime_s": 141.82,
+      "verified": true,
+      "functional_pass": true,
+      "metrics": {
+        "wns_ns": 2.33568,
+        "tns_ns": 0,
+        "hold_wns_ns": 0.34645,
+        "fmax_mhz": 176.54,
+        "area_um2": 17424.2,
+        "cells": 2593,
+        "util_pct": 60.22,
+        "power_mw": 2.84853,
+        "power_breakdown_mw": {
+          "internal": 1.6982,
+          "switching": 1.15032,
+          "leakage": 1.08e-05
+        },
+        "drc_violations": 0,
+        "wirelength_um": 36906
+      },
+      "proxies": {
+        "floorplan": {
+          "wns_ns": 2.67672,
+          "fmax_mhz": 187.85,
+          "area_um2": 16291.9,
+          "power_mw": 1.75697
+        },
+        "cts": {
+          "wns_ns": 2.37709,
+          "fmax_mhz": 177.84,
+          "area_um2": 17424.2,
+          "power_mw": 2.87107
+        }
+      },
+      "log_path": null
+    }
+  ]
+}

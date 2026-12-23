@@ -656,3 +656,50 @@ def test_cli_exit_codes_and_bundle_vs_bare_candidates(tmp_path):
         text=True,
     )
     assert p_cmp_bad.returncode == 2
+
+
+def test_mac16_sky130hd_baseline_reproduces_feasibility_and_winners():
+    baseline_path = REPO_ROOT / "benchmarks" / "mac16" / "baseline_sky130hd.json"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(PPA_SCORE_CLI),
+            "--candidates",
+            str(baseline_path),
+            "--profile",
+            "all",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    results = json.loads(proc.stdout)
+    assert isinstance(results, list)
+    by_profile = {r["profile"]: r for r in results}
+    assert set(by_profile.keys()) == {"balanced", "low_power", "high_perf", "low_area"}
+
+    for prof in ("balanced", "low_power", "low_area"):
+        assert by_profile[prof]["winner"] == "mac16_2stage_default"
+    assert by_profile["high_perf"]["winner"] == "mac16_3stage_area_opt"
+
+    for res in by_profile.values():
+        assert res["feasible_count"] == 4
+        assert res["total_count"] == 5
+        by_name = {c["name"]: c for c in res["ranked"]}
+        stage1 = by_name["mac16_1stage_default"]
+        assert stage1["feasible"] is False
+        assert stage1["pareto_unfiltered"] is True
+        assert stage1["pareto_feasible"] is False
+        assert "mac16_1stage_default" in res["pareto_unfiltered"]
+        assert "mac16_1stage_default" not in res["pareto_feasible"]
+
+    # Guard baseline hygiene: canonical nested constraints and no machine-local paths
+    raw_text = baseline_path.read_text(encoding="utf-8")
+    assert "/home/" not in raw_text
+    assert "/Users/" not in raw_text
+    bundle = json.loads(raw_text)
+    assert bundle["constraints"]["clock"]["clk_mhz"] == 125.0
+    assert bundle["constraints"]["objective"]["mode"] == "weighted"
+    assert all(r.get("log_path") is None for r in bundle["runs"])

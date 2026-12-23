@@ -403,3 +403,47 @@ targets to route to.
 
 **Prerequisite:** item 12 and/or item 13 (additional fix-servicer domains must exist);
 item 5 (central design state) for the cross-domain handoff.
+
+## 15. Feasibility-First PPA Objective, Deterministic Scoring & Autonomous DSE
+
+**Status:** Approach B ✓ IMPLEMENTED; Approach C (`explore_ppa` autonomous DSE loop) deferred.
+
+### Shipped (Approach B — Foundation, Outcome-Weighted Memory & Opt-In Benchmark)
+
+- **Constraints objective & fidelity schema** — `docs/design_state.schema.json` adds optional
+  `$defs.fidelityLevel` (`analytical_est < mcpat_est < floorplan_proxy < cts_proxy < signoff`),
+  `$defs.constraintsObjective` (`mode: satisfice | pareto | weighted`, `profile`, `weights`,
+  `min_fidelity`, `pareto_frontier_limit`), and optional scoring metadata on `$defs.archCandidate`,
+  preserving backward compatibility with `format_version: "1.5"` (absent `objective` defaults to
+  `satisfice`).
+- **Deterministic stdlib PPA scorer** — `tools/ppa_score.py` enforces hard feasibility gates
+  (`verified`, `functional_pass`, setup/hold timing, DRC/LVS/LEC, hard area/power ceilings) before
+  Pareto dominance, budget-anchored margin utility, EDAP, ORFS stage JSON ingestion, and the 12-row
+  `--compare-prev` / `--curr` retry verdict table.
+- **Wrapper telemetry & agent rules** — `wrap-openroad.sh` and `wrap-opensta.sh` extract power
+  (`power_mw` + internal/switching/leakage) and `hold_wns_ns`; `tools/agent_shared_sections.md`
+  (synced across all 16 orchestrators) and PPA-bearing domain plugins (`architecture`, `synthesis`,
+  `physical-design`, `sta`, `hls`, `rtl-design`, `fpga`, `memory-ip`) adopt objective-aware retry
+  gating and the two-fidelity (`cts_proxy` screen → `signoff` confirm) workflow.
+- **Outcome-weighted memory & QoR trending** — `distill.py` summarizes PPA outcome stats and
+  proxy-vs-signoff calibration errors; `tools/experience_search.py` and `mcp-memory` apply
+  outcome-weighted ranking; `tools/qor_trends.py` tracks `ppa_score`/`EDAP` and annotates valid
+  multi-metric trade-offs vs. dominated regressions.
+- **Opt-in reference benchmark** — `benchmarks/mac16/` ships the verified `sky130hd` 5-candidate
+  MAC suite (`baseline_sky130hd.json`, RTL/TB, `run_bench.py`, `README.md`) with a fast Docker-free
+  regression test in `tests/test_ppa_score.py`.
+
+### Deferred Follow-Up (Approach C — Autonomous Bounded `explore_ppa` DSE Loop)
+
+Add an autonomous, budgeted N-trial inner-loop design-space exploration (`explore_ppa`) capability
+to the `synthesis`, `physical-design`, and `hls` orchestrators:
+
+- **Persisted Pareto frontier state** — record evaluated trials and non-dominated winners in
+  `design_state.json` (`pareto_frontier[]`) with explicit trial budgets (`max_trials`, wall-clock
+  cap, and diminishing-returns stopping criteria).
+- **Automated two-fidelity loop** — generate knob/directive sweeps, screen candidates at
+  `cts_proxy` (or HLS post-synth), promote the top feasible Pareto frontier to `signoff` for DRC/STA
+  confirmation, and persist verified wins/losses to `experiences.jsonl`.
+- **When to implement:** once Approach B accumulates real cross-design usage and proxy-calibration
+  data in `experiences.jsonl`, so trial budgets and knob priors are grounded in empirical runs
+  rather than ad-hoc heuristics.
