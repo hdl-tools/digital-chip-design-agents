@@ -3041,3 +3041,53 @@ def test_set_version_rewrites_only_the_version(tmp_path):
     )
     drift = run("--check")
     assert drift.returncode == 1 and "plugins/pd/.claude-plugin/plugin.json" in drift.stdout
+
+
+def test_stage_gating_ppa_multi_metric_progress_rules():
+    """Shared Stage Gating item 7 must define deterministic multi-metric PPA retry
+    semantics via `tools/ppa_score.py --compare-prev` for `pareto`/`weighted` modes,
+    always revert hard-gate regressions, preserve single-metric `satisfice` default,
+    and keep No progress and Moved target strictly enforced."""
+    block = _flat(
+        _read(SHARED_SECTIONS)
+        .split("<!-- BLOCK stage-gating", 1)[1]
+        .split("<!-- END BLOCK", 1)[0]
+    )
+    item7 = block.split("7. **A retry must make measurable progress toward the same target.**", 1)[1]
+    for needle in (
+        '"satisfice"',
+        "`constraints.objective.mode`",
+        '"pareto"',
+        '"weighted"',
+        "`tools/ppa_score.py --compare-prev`",
+        "`verified: false`",
+        "feasible → infeasible",
+        "always revert",
+        '"improved"',
+        '"pareto_tradeoff"',
+        '"regressed"',
+        '"no_progress"',
+        '"infeasible"',
+        "**No progress** — two consecutive iterations leave the result where it was.",
+        "**Moved target**",
+        "A pass obtained by changing the target is not a pass.",
+    ):
+        assert needle in item7, f"stage-gating item 7 missing {needle!r}"
+
+
+@pytest.mark.parametrize("path", DOMAIN_AGENTS, ids=_rel)
+def test_stage_gating_ppa_synced_to_domain_orchestrators(path):
+    """Every domain orchestrator must carry the synced multi-metric PPA progress rules
+    in its Stage Gating and Escalation section."""
+    flat = _flat(_read(path))
+    for needle in (
+        "`tools/ppa_score.py --compare-prev`",
+        "`verified: false`",
+        "feasible → infeasible",
+        '"improved"',
+        '"pareto_tradeoff"',
+        '"regressed"',
+        '"no_progress"',
+        '"infeasible"',
+    ):
+        assert needle in flat, f"{_rel(path)}: Stage Gating item 7 missing {needle!r}"

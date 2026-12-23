@@ -269,7 +269,16 @@ These rules apply to every stage and take precedence over keeping the flow movin
    measured result — the QoR numbers, or the set of failures rather than their count — with
    the previous iteration's:
    - **Regression** — the result is worse, or a failure appeared that was not there before.
-     Restore the previous artifact. The iteration still counts against the row's cap.
+     Restore the previous artifact. The iteration still counts against the row's cap. This
+     single-metric rule is the default when `design_state.constraints.objective` is absent or
+     `mode` is `"satisfice"`. When `constraints.objective.mode` is `"pareto"` or `"weighted"`,
+     evaluate multi-metric PPA retries with `tools/ppa_score.py --compare-prev`: hard-gate
+     regressions (`verified: false`, functional/LEC/DRC/hold violations, feasible → infeasible)
+     always revert; `"improved"` (including infeasible → less-infeasible violation reduction)
+     and `"pareto_tradeoff"` (a distinct new non-dominated frontier point in `"pareto"` mode)
+     count as progress; `"regressed"` reverts to the previous artifact; `"no_progress"` counts
+     toward the 2-iteration halt; and `"infeasible"` (mixed violation trade-off) triggers
+     root-cause analysis or escalation rather than blind acceptance.
    - **No progress** — two consecutive iterations leave the result where it was. Do not run
      the stage again; escalate.
    - **Moved target** — the result improved because the thing being checked changed: a
