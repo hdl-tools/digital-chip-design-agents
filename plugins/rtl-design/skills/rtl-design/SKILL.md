@@ -98,6 +98,7 @@ and synthesis handoff.
 6. Parameterise widths and depths wherever possible
 7. No logic in top-level integration modules — wiring only
 8. Separate datapath and control into distinct sub-modules
+9. Optional read-only PPA context: read `design_state.constraints.objective.profile` (when present; `constraints.objective` defaults to `mode: "satisfice"` and never triggers `constraint_gap`) when choosing datapath and pipelining style (e.g., deeper pipelining / parallel datapaths for `high_perf`, resource sharing for `low_area`, operand isolation and aggressive clock gating for `low_power`) without relaxing any lint, CDC/RDC, or functional gate
 
 ### Output Required
 - Module hierarchy tree
@@ -498,6 +499,7 @@ See `plugins/meta/skills/pipeline-orchestration/SKILL.md` §Constraints Schema f
 - `constraints.timing.wns_ns_target` (default: 0) — WNS sign-off target
 - `constraints.power.gating_coverage_pct_min` (default: 60%) — ICG coverage target
 - `constraints.power.activity_factors` (defaults: `{default: 0.15, high: 0.40}`) — domain classification
+- `constraints.objective` (default: `mode: "satisfice"`, `profile: "balanced"`) — optional read-only PPA context (`constraints.objective.profile`) for datapath and pipelining style; never triggers `constraint_gap` when absent
 
 ---
 

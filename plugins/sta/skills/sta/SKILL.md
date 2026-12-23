@@ -97,7 +97,7 @@ opensta -no_splash -exit timing_check.tcl > sta.log 2>&1
 openroad -no_init -exit sta.tcl > sta.log 2>&1
 ```
 
-Parse `sta.log` after completion. Apply loop-back rules (ECO guidance stage) if
+Parse `sta.log` after completion (or, when running through `wrap-opensta.sh`, read its structured JSON `summary.wns_ns`, `summary.tns_ns`, `summary.hold_wns_ns`, and — when `report_power` is included — `summary.power_mw` and `summary.power_breakdown_mw`). Apply loop-back rules (ECO guidance stage) if
 setup/hold violations are found.
 
 ---
@@ -376,6 +376,7 @@ Hold violation:
 4. Re-run STA after every ECO batch — never accumulate blind
 5. LEC after every ECO: verify equivalence preserved
 6. Never introduce new hold violations while fixing setup (and vice versa)
+7. **Objective-aware ECO tie-breaking (optional):** read `design_state.constraints.objective` (defaults to `mode: "satisfice"`; never triggers `constraint_gap` when absent). Setup/hold WNS/TNS and DRV (`max_transition`, `max_capacitance`, `max_fanout`) remain non-negotiable hard feasibility gates; when multiple feasible ECO strategies close the same violation, break ties using `constraints.objective` (prefer lower-power ECOs such as targeted resizing over broad LVT swaps under `low_power`; prefer lower-area ECOs such as in-place resizing or Vt swap over cloning/buffering under `low_area`)
 
 ### QoR Metrics to Evaluate
 - ECO efficiency: violations fixed per change
@@ -429,6 +430,7 @@ See `plugins/meta/skills/pipeline-orchestration/SKILL.md` §Constraints Schema f
 - `constraints.timing.skew_ps_max` (default: 100) — CTS skew limit
 - `constraints.timing.transition_ps_max` (default: 200) — max clock transition
 - `constraints.timing.insertion_delay_ps_max` (default: 500) — max insertion delay
+- `constraints.objective` (default: `mode: "satisfice"`, `profile: "balanced"`, `min_fidelity: "cts_proxy"`) — optional PPA preference for ECO tie-breaking; never triggers `constraint_gap` when absent
 
 ---
 

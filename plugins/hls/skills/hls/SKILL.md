@@ -97,6 +97,7 @@ and co-simulation to verify RTL matches the golden C model.
 2. Analyse loop-carried dependencies — limit achievable II
 3. Classify memory access: sequential (burst-able) vs random (expensive)
 4. Calculate theoretical minimum latency: trip_count × body_latency
+5. Read optional `design_state.constraints.objective` (`mode`, `profile`, `weights`) to guide directive trade-offs; defaults to `mode: "satisfice"` and never triggers `constraint_gap` when absent
 
 ### QoR Metrics to Evaluate
 - All HLS-hostile patterns resolved
@@ -148,6 +149,9 @@ and co-simulation to verify RTL matches the golden C model.
 | Low area | ALLOCATION limits + no UNROLL |
 | Balanced | PIPELINE II=1 inner loop + ARRAY_PARTITION |
 
+### Objective-Aware Directive Tracking
+Across `directive_planning ↔ hls_synthesis`, track `(latency_cycles, ii_cycles, area_um2 / dsp_count)` deterministically with `python3 <TOOLS>/ppa_score.py --design-state design_state.json --domain hls --candidates <candidates_json> --json` (or `python3 <TOOLS>/ppa_score.py --design-state design_state.json --domain hls --compare-prev <prev> --curr <curr> --json` for retry progress; locate `tools/ppa_score.py` in the repo checkout or `<data>/chip-design-agents/digital/runtime/tools/ppa_score.py`). Hard gates — `cosim_match == true`, `latch_count == 0`, and `constraints.hls.*` (`target_ii`, `target_latency_cycles`) — remain non-negotiable so pragma loops do not oscillate between latency and area.
+
 ### QoR Metrics to Evaluate
 - Achieved II: ≤ `design_state.constraints.hls.target_ii` (one of target_ii or target_latency_cycles must be set; prefer target_ii if both — see Constraint Validation section)
 - Latency: ≤ `design_state.constraints.hls.target_latency_cycles` cycles (one of target_ii or target_latency_cycles must be set)
@@ -168,6 +172,7 @@ and co-simulation to verify RTL matches the golden C model.
 3. Compare achieved vs target — loop back to directives if miss
 4. Flag any warnings: unresolved dependencies, failed II, inferred latches
 5. Verify interface protocols match system integration requirements
+6. Evaluate `directive_planning ↔ hls_synthesis` iterations with `python3 <TOOLS>/ppa_score.py --design-state design_state.json --domain hls --compare-prev <prev> --curr <curr> --json` under hard `cosim_match == true`, `latch_count == 0`, and `constraints.hls.*` gates so retries converge instead of oscillating between latency and area
 
 ### QoR Metrics to Evaluate
 - II: matches or beats `design_state.constraints.hls.target_ii` (one of target_ii or target_latency_cycles must be set; prefer target_ii if both)
@@ -263,6 +268,7 @@ See `plugins/meta/skills/pipeline-orchestration/SKILL.md` §Constraints Schema f
 **Optional (schema defaults apply when absent):**
 - `constraints.hls.cosim_tolerance_pct` (default: 5) — acceptable co-simulation latency deviation %
 - `constraints.clock.clk_mhz` — target clock for synthesis (used if set; otherwise tool default)
+- `constraints.objective` (default: `mode: "satisfice"`, `profile: "balanced"`) — optional PPA preference for directive trade-offs; never triggers `constraint_gap` when absent
 
 ---
 

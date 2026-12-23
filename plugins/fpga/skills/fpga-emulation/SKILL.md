@@ -162,6 +162,7 @@ provides functional and architectural validation months before silicon.
 2. Timing target: WNS ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) at prototype frequency
 3. If WNS < 0: reduce frequency first; add pipeline registers second
 4. Utilisation targets: LUT < `design_state.constraints.fpga.lut_util_pct_max`% (default: 70%), BRAM < `design_state.constraints.fpga.bram_util_pct_max`% (default: 80%), DSP < `design_state.constraints.fpga.dsp_util_pct_max`% (default: 80%)
+5. Optional read-only PPA tie-breaker: read `design_state.constraints.objective` (when present; defaults to `mode: "satisfice"` and never triggers `constraint_gap`) as a tie-breaker on Fmax vs. LUT/BRAM/DSP utilisation when multiple strategies satisfy WNS ≥ `wns_ns_target` and the hard utilisation caps above
 
 ### Debug Infrastructure (add before bitstream)
 - ILA: up to 64 probes per core; trigger on errors or key FSM states
@@ -296,6 +297,7 @@ See `plugins/meta/skills/pipeline-orchestration/SKILL.md` §Constraints Schema f
 - `constraints.fpga.lut_util_pct_max` (default: 70) — per-FPGA LUT utilisation ceiling %
 - `constraints.fpga.bram_util_pct_max` (default: 80) — per-FPGA BRAM utilisation ceiling %
 - `constraints.fpga.dsp_util_pct_max` (default: 80) — per-FPGA DSP utilisation ceiling %
+- `constraints.objective` (default: `mode: "satisfice"`, `profile: "balanced"`) — optional read-only tie-breaker on Fmax vs. LUT/BRAM/DSP under hard utilisation caps; never triggers `constraint_gap` when absent
 
 ---
 
