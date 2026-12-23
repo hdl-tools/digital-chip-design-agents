@@ -20,6 +20,7 @@ Exit codes:
 
 import argparse
 import json
+import math
 import os
 import statistics
 import sys
@@ -52,24 +53,25 @@ VALID_DOMAINS = [
 
 # Numeric key_metrics fields per domain (used for range computation)
 METRIC_FIELDS = {
-    "architecture": ["estimated_mhz", "estimated_area_um2"],
+    "architecture": ["estimated_mhz", "estimated_area_um2", "ppa_score", "edap_pj_ns_mm2"],
     "compiler": ["regression_pass_rate"],
     "dft": ["scan_coverage_pct", "atpg_fault_coverage_pct"],
     "firmware": ["flash_size_kb"],
     "formal": ["proved", "failed", "unknown"],
     "fpga": ["lut_count", "fmax_mhz"],
-    "hls": ["latency_cycles", "dsp_count"],
+    "hls": ["latency_cycles", "dsp_count", "ppa_score", "edap_pj_ns_mm2"],
     "infrastructure": ["tools_detected", "tools_missing", "wrappers_deployed", "mcp_servers_configured"],
     "memory-ip": ["memory_instances", "total_memory_area_um2", "worst_access_time_ns", "view_qa_errors", "projected_repair_yield_pct"],
     "meta": ["arch_refinement_count", "time_to_refinement_close", "time_to_replay_converge"],
     "pd": ["wns_ns", "hold_wns_ns", "tns_ns", "drc_violations", "lvs_errors", "gds_area_um2",
-           "power_mw", "util_pct", "wirelength_um", "runtime_s", "peak_rss_gb"],
+           "power_mw", "util_pct", "wirelength_um", "runtime_s", "peak_rss_gb",
+           "ppa_score", "edap_pj_ns_mm2"],
     "rtl-design": ["lint_errors", "cdc_violations"],
     "soc": ["ip_blocks_integrated", "memory_map_conflicts"],
     "sta": ["setup_wns_ns", "hold_wns_ns", "tns_ns", "failing_paths", "power_mw", "runtime_s",
-            "peak_rss_gb"],
+            "peak_rss_gb", "ppa_score", "edap_pj_ns_mm2"],
     "synthesis": ["wns_ns", "tns_ns", "cells", "area_um2", "lec_unmatched", "lec_non_equivalent", "lec_aborted", "power_mw", "runtime_s",
-                  "peak_rss_gb"],
+                  "peak_rss_gb", "ppa_score", "edap_pj_ns_mm2"],
     "verification": ["functional_coverage_pct", "regression_failures", "assertions_triggered"],
 }
 
@@ -100,6 +102,10 @@ def load_records(jsonl_path: Path) -> list[dict]:
     return records
 
 
+def _is_finite_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def compute_metric_ranges(records: list[dict], domain: str) -> dict:
     fields = METRIC_FIELDS.get(domain, [])
     ranges = {}
@@ -110,7 +116,7 @@ def compute_metric_ranges(records: list[dict], domain: str) -> dict:
             if not isinstance(km, dict):
                 continue
             v = km.get(field)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
+            if _is_finite_number(v):
                 values.append(v)
         if not values:
             continue
@@ -122,6 +128,62 @@ def compute_metric_ranges(records: list[dict], domain: str) -> dict:
             "count": len(values),
         }
     return ranges
+
+
+def compute_outcome_stats(records: list[dict]) -> dict:
+    """Compute sign-off rate and median QoR delta across records.
+
+    Reads optional ``key_metrics.qor_delta`` (falling back to top-level
+    ``qor_delta`` if absent from ``key_metrics``) and ignores non-numeric,
+    boolean, NaN, and infinite values.
+    """
+    n = len(records)
+    signoff_count = sum(1 for r in records if r.get("signoff_achieved") is True)
+    qor_deltas = []
+    for rec in records:
+        km = rec.get("key_metrics")
+        if isinstance(km, dict) and "qor_delta" in km:
+            raw = km["qor_delta"]
+        else:
+            raw = rec.get("qor_delta")
+        if _is_finite_number(raw):
+            qor_deltas.append(raw)
+    return {
+        "signoff_rate": (signoff_count / n) if n else None,
+        "median_qor_delta": statistics.median(qor_deltas) if qor_deltas else None,
+        "qor_delta_count": len(qor_deltas),
+    }
+
+
+def compute_calibration_summary(records: list[dict]) -> dict:
+    """Aggregate per-metric proxy calibration error percentages.
+
+    Collects finite non-bool numeric values from ``key_metrics.proxy_error_pct``
+    and returns per-key ``min``, ``max``, ``median``, ``latest``, and ``count``.
+    """
+    by_key: dict[str, list[int | float]] = {}
+    for rec in records:
+        km = rec.get("key_metrics")
+        if not isinstance(km, dict):
+            continue
+        proxy_err = km.get("proxy_error_pct")
+        if not isinstance(proxy_err, dict):
+            continue
+        for key, val in proxy_err.items():
+            if isinstance(key, str) and key and _is_finite_number(val):
+                by_key.setdefault(key, []).append(val)
+
+    summary = {}
+    for key in sorted(by_key):
+        values = by_key[key]
+        summary[key] = {
+            "min": min(values),
+            "max": max(values),
+            "median": statistics.median(values),
+            "latest": values[-1],
+            "count": len(values),
+        }
+    return summary
 
 
 def _texts(value) -> list[str]:
@@ -267,6 +329,8 @@ def main() -> None:
         "issue_fix_pairs": extract_issue_fix_pairs(records),
         "tool_flag_candidates": extract_tool_flag_candidates(records),
         "metric_ranges": compute_metric_ranges(records, args.domain),
+        "outcome_stats": compute_outcome_stats(records),
+        "calibration_summary": compute_calibration_summary(records),
         "free_notes": [note for r in records for note in _texts(r.get("notes"))],
     }
 

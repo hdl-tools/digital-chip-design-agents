@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 DISTILL = Path(__file__).resolve().parents[1] / \
     "plugins/infrastructure/skills/memory-keeper/distill.py"
 
@@ -154,3 +156,97 @@ def test_main_tolerates_unexpected_record_shapes(tmp_path):
     assert payload["free_notes"] == ["first", "uses `--retime`", "42"]
     assert "wns_ns" not in payload["metric_ranges"]       # a bool is not a measurement
     assert payload["metric_ranges"]["cells"]["count"] == 1
+
+
+def test_ppa_domains_register_ppa_score_and_edap(distill):
+    for dom in ("architecture", "synthesis", "pd", "sta", "hls"):
+        fields = distill.METRIC_FIELDS[dom]
+        assert "ppa_score" in fields, f"{dom} missing ppa_score"
+        assert "edap_pj_ns_mm2" in fields, f"{dom} missing edap_pj_ns_mm2"
+
+
+def test_outcome_stats_and_calibration_summary_compute_medians(distill, tmp_path):
+    records = [
+        {
+            "timestamp": "2026-04-01T00:00:00Z",
+            "signoff_achieved": True,
+            "key_metrics": {
+                "ppa_score": 0.72,
+                "edap_pj_ns_mm2": 12.5,
+                "qor_delta": 0.1,
+                "fidelity": "cts_proxy",
+                "proxy_error_pct": {"area": -8.0, "power": -35.0},
+            },
+        },
+        {
+            "timestamp": "2026-04-02T00:00:00Z",
+            "signoff_achieved": True,
+            "key_metrics": {
+                "ppa_score": 0.85,
+                "edap_pj_ns_mm2": 10.1,
+                "qor_delta": 0.3,
+                "fidelity": "signoff",
+                "proxy_error_pct": {"area": -6.0, "power": -39.0},
+            },
+        },
+        {
+            "timestamp": "2026-04-03T00:00:00Z",
+            "signoff_achieved": False,
+            "key_metrics": {
+                "qor_delta": -0.05,
+                "fidelity": "floorplan_proxy",
+            },
+        },
+    ]
+
+    outcome_stats = distill.compute_outcome_stats(records)
+    assert outcome_stats["signoff_rate"] == pytest.approx(2 / 3)
+    assert outcome_stats["median_qor_delta"] == 0.1
+    assert outcome_stats["qor_delta_count"] == 3
+
+    calibration_summary = distill.compute_calibration_summary(records)
+    assert calibration_summary["area"]["median"] == -7.0
+    assert calibration_summary["area"]["count"] == 2
+    assert calibration_summary["power"]["median"] == -37.0
+    assert calibration_summary["power"]["count"] == 2
+
+    # Verify CLI JSON output wires both outcome_stats and calibration_summary
+    mem = tmp_path / "memory" / "synthesis"
+    mem.mkdir(parents=True)
+    (mem / "experiences.jsonl").write_text("\n".join(json.dumps(r) for r in records) + "\n")
+    res = _run("synthesis", tmp_path / "memory", min_records=1)
+    assert res.returncode == 0, res.stderr
+    payload = json.loads(res.stdout)
+    assert payload["outcome_stats"]["signoff_rate"] == pytest.approx(2 / 3)
+    assert payload["outcome_stats"]["median_qor_delta"] == 0.1
+    assert payload["outcome_stats"]["qor_delta_count"] == 3
+    assert payload["calibration_summary"]["area"]["median"] == -7.0
+    assert payload["calibration_summary"]["power"]["median"] == -37.0
+    assert "ppa_score" in payload["metric_ranges"]
+    assert "edap_pj_ns_mm2" in payload["metric_ranges"]
+
+
+def test_malformed_qor_delta_and_proxy_error_ignored(distill):
+    records = [
+        {"key_metrics": {"qor_delta": True, "proxy_error_pct": {"area": None, "power": "bad"}}},
+        {"key_metrics": {"qor_delta": "N/A", "proxy_error_pct": {"area": True, "power": float("nan")}}},
+        {"key_metrics": {"qor_delta": float("nan"), "proxy_error_pct": {"area": float("inf"), "power": float("-inf")}}},
+        {"key_metrics": {"qor_delta": float("inf"), "proxy_error_pct": "not-a-dict"}},
+        {"key_metrics": "not-a-dict"},
+    ]
+
+    outcome_stats = distill.compute_outcome_stats(records)
+    assert outcome_stats["qor_delta_count"] == 0
+    assert outcome_stats["median_qor_delta"] is None
+    assert outcome_stats["signoff_rate"] == 0.0
+
+    calibration_summary = distill.compute_calibration_summary(records)
+    assert calibration_summary == {}
+
+    empty_outcome = distill.compute_outcome_stats([])
+    assert empty_outcome == {
+        "signoff_rate": None,
+        "median_qor_delta": None,
+        "qor_delta_count": 0,
+    }
+    assert distill.compute_calibration_summary([]) == {}
