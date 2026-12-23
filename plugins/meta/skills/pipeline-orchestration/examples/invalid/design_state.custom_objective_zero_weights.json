@@ -1,0 +1,19 @@
+{
+  "_comment": "NEGATIVE fixture — intentionally invalid. The schema MUST reject it: constraints.objective.weights cannot be all zeros (at least one weight must be > 0).",
+  "format_version": "1.5",
+  "design_name": "invalid_custom_objective_zero_weights",
+  "constraints": {
+    "clock": { "clk_mhz": 500 },
+    "area": { "area_um2": 2000000 },
+    "power": { "power_mw": 100 },
+    "objective": {
+      "mode": "weighted",
+      "profile": "custom",
+      "weights": {
+        "perf": 0,
+        "power": 0,
+        "area": 0
+      }
+    }
+  }
+}

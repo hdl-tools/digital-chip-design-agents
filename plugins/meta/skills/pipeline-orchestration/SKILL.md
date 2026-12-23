@@ -230,12 +230,23 @@ their default fallbacks.
     "lut_util_pct_max": 70,
     "bram_util_pct_max": 80,
     "dsp_util_pct_max": 80
+  },
+  "objective": {
+    "mode": "satisfice",
+    "profile": "balanced",
+    "min_fidelity": "cts_proxy"
   }
 }
 ```
 
 Non-null values are **documented defaults** matching current hardcoded SKILL.md literals.
 `null` values must be supplied by the user for constraint-bearing domains.
+
+For `constraints.objective` (validated by `$defs.constraintsObjective` in `docs/design_state.schema.json`):
+- `mode`: `"satisfice"` (default) | `"pareto"` | `"weighted"`
+- `profile`: `"balanced"` (default) | `"low_power"` | `"high_perf"` | `"low_area"` | `"custom"`
+- `weights`: optional object `{ "perf": <number >= 0>, "power": <number >= 0>, "area": <number >= 0> }` with at least one weight strictly `> 0`; **required** when `profile` is `"custom"`
+- `min_fidelity`: `"analytical_est"` | `"mcpat_est"` | `"floorplan_proxy"` | `"cts_proxy"` (default) | `"signoff"` (`$defs.fidelityLevel`)
 
 #### Required vs. optional constraints
 
@@ -248,6 +259,7 @@ Non-null values are **documented defaults** matching current hardcoded SKILL.md 
 | `hls.target_ii` or `hls.target_latency_cycles` (at least one non-null) | hls |
 
 All other keys are **optional** — absent keys fall back to the schema default with a WARN.
+`constraints.objective` is **strictly optional** and never triggers `constraint_gap` when absent; omitted fields fall back to `mode: "satisfice"`, `profile: "balanced"`, and `min_fidelity: "cts_proxy"`.
 
 #### Stage-entry constraint validation rule
 
