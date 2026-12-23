@@ -94,3 +94,93 @@ def test_bad_arguments_type_returns_minus_32602():
         "params": {"name": "query_experiences", "arguments": "not-an-object"},
     }])
     assert resps[0]["error"]["code"] == -32602
+
+
+def test_tools_list_advertises_outcome_weight():
+    resps = _drive([{"jsonrpc": "2.0", "id": 7, "method": "tools/list"}])
+    props = resps[0]["result"]["tools"][0]["inputSchema"]["properties"]
+    assert "outcome_weight" in props
+    assert props["outcome_weight"]["type"] == "boolean"
+    assert props["outcome_weight"]["default"] is True
+
+
+def test_tools_call_honors_outcome_weight_false(tmp_path):
+    mem = tmp_path / "memory"
+    shared = {
+        "design_name": "demo_cpu",
+        "pdk": "sky130",
+        "tool_used": "yosys",
+        "issues_encountered": ["wns -0.35ns on critical path"],
+        "fixes_applied": ["upsized drivers to close wns on sky130"],
+        "notes": "sky130 timing closure",
+    }
+    write_experiences(mem, "synthesis", [
+        {
+            **shared,
+            "run_id": "run_signed_off",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "signoff_achieved": True,
+            "key_metrics": {"qor_delta": 0.2},
+        },
+        {
+            **shared,
+            "run_id": "run_failed",
+            "timestamp": "2026-01-02T00:00:00Z",
+            "signoff_achieved": False,
+            "key_metrics": {"qor_delta": -0.1},
+        },
+    ])
+
+    resps = _drive([
+        {
+            "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+            "params": {
+                "name": "query_experiences",
+                "arguments": {
+                    "domain": "synthesis",
+                    "query": "wns sky130 drivers",
+                },
+            },
+        },
+        {
+            "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+            "params": {
+                "name": "query_experiences",
+                "arguments": {
+                    "domain": "synthesis",
+                    "query": "wns sky130 drivers",
+                    "outcome_weight": False,
+                },
+            },
+        },
+    ], memory_root=str(mem))
+
+    # Default (outcome_weight=True): signed-off positive-delta record ranks first.
+    weighted_res = resps[0]["result"]
+    assert weighted_res["isError"] is False
+    weighted = json.loads(weighted_res["content"][0]["text"])
+    assert weighted["results"][0]["run_id"] == "run_signed_off"
+    assert weighted["results"][0]["outcome_multiplier"] == 1.2
+    assert weighted["results"][1]["outcome_multiplier"] == 0.585
+
+    # Explicit outcome_weight=False: restores raw similarity tie with multiplier 1.0.
+    unweighted_res = resps[1]["result"]
+    assert unweighted_res["isError"] is False
+    unweighted = json.loads(unweighted_res["content"][0]["text"])
+    assert unweighted["results"][0]["score"] == unweighted["results"][1]["score"]
+    assert all(r["outcome_multiplier"] == 1.0 for r in unweighted["results"])
+    assert unweighted["results"][0]["run_id"] == "run_failed"
+
+    # Non-boolean outcome_weight is rejected rather than coerced.
+    bad_resps = _drive([{
+        "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+        "params": {
+            "name": "query_experiences",
+            "arguments": {
+                "domain": "synthesis",
+                "query": "wns sky130 drivers",
+                "outcome_weight": "false",
+            },
+        },
+    }], memory_root=str(mem))
+    assert bad_resps[0]["result"]["isError"] is True
