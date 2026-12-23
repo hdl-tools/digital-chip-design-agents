@@ -92,6 +92,7 @@ PPA modelling, risk assessment, and sign-off.
 5. Identify safety/security requirements (ISO 26262, FIPS, CC) if applicable
 6. Assign priority: Must-Have / Should-Have / Nice-to-Have
 7. Produce a structured requirements document before any architecture work begins
+8. Optionally extract `design_state.constraints.objective` (`mode`, `profile`, `weights`, `min_fidelity`) from spec PPA priorities if stated; `constraints.objective` is strictly optional (defaults to `mode: "satisfice"`) and must never trigger `constraint_gap` when absent
 
 ### QoR Metrics to Evaluate
 - Requirements coverage: 100% of spec sections mapped to at least one requirement
@@ -123,6 +124,7 @@ PPA modelling, risk assessment, and sign-off.
 6. Consider IP reuse: identify hard macros or licensed IPs before designing custom
 7. Document all assumptions for each candidate explicitly
 8. Produce a trade-off matrix comparing all candidates
+9. Score persisted `design_state.architecture.candidates[]` deterministically with `python3 <TOOLS>/ppa_score.py --design-state design_state.json --domain architecture --json` (locating `tools/ppa_score.py` in the repo checkout or `<data>/chip-design-agents/digital/runtime/tools/ppa_score.py`) instead of qualitative prose ranking, and record optional `ppa_score`, `pareto_optimal`, and `fidelity` (`"analytical_est"` / `"mcpat_est"` / `"cts_proxy"` / `"signoff"`) on each candidate
 
 ### Trade-off Matrix Template
 | Candidate | Freq Target | Area Est. | Power Est. | Risk  | Notes |
@@ -185,6 +187,7 @@ PPA modelling, risk assessment, and sign-off.
 5. IO pad area: per pad ring design rules
 6. Apply 15–20% margin — RTL is never minimal
 7. Flag immediately if any estimate exceeds 80% of budget
+8. **Proxy calibration warning:** uncalibrated McPAT, analytical, and post-synthesis area/power proxies can err by 20–43% and invert pipeline rankings. Tag every candidate estimate with its `fidelity` (`"analytical_est"` or `"mcpat_est"`), flag pre-RTL estimates as indicative (`authoritative: false`), score candidates deterministically with `tools/ppa_score.py --design-state design_state.json --domain architecture --json`, and recalibrate against measured downstream PPA on refinement
 
 ### Clock Gating Opportunity Analysis
 Perform this analysis using the activity factors already collected for dynamic power:
@@ -299,6 +302,7 @@ See `plugins/meta/skills/pipeline-orchestration/SKILL.md` §Constraints Schema f
 - `constraints.power.leakage_pct_max` (default: 15%) — leakage threshold
 - `constraints.power.gating_coverage_pct_min` (default: 60%) — ICG coverage target
 - `constraints.power.activity_factors` (defaults: `{default: 0.15, high: 0.40}`) — domain classification thresholds
+- `constraints.objective` (default: `mode: "satisfice"`, `profile: "balanced"`, `min_fidelity: "cts_proxy"`) — optional PPA preference; never triggers `constraint_gap` when absent
 
 ---
 

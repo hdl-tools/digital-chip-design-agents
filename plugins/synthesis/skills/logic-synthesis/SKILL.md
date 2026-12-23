@@ -192,6 +192,7 @@ When used inside OpenROAD Flow Scripts (ORFS) or LibreLane, the Yosys log appear
 8. `set_max_fanout`: from `design_state.constraints.timing.fanout_max` (default: 32)
 9. `set_max_transition`: per technology DRC rule
 10. Operating conditions: explicitly set (never rely on tool defaults)
+11. Read optional `design_state.constraints.objective` (`mode`, `profile`, `weights`, `min_fidelity`) to guide downstream compile trade-offs; defaults to `mode: "satisfice"` and never triggers `constraint_gap` when absent
 
 ### Common SDC Mistakes
 | Mistake | Consequence |
@@ -223,6 +224,8 @@ When used inside OpenROAD Flow Scripts (ORFS) or LibreLane, the Yosys log appear
 3. Try multiple architectures: retiming on/off, datapath options
 4. Identify critical paths for human review before final compile
 5. Check area estimate vs microarch estimate
+6. Evaluate recipe iterations deterministically with `python3 <TOOLS>/ppa_score.py --design-state design_state.json --compare-prev <prev> --curr <curr> --fidelity floorplan_proxy --json` (locating `tools/ppa_score.py` in the repo checkout or `<data>/chip-design-agents/digital/runtime/tools/ppa_score.py`)
+7. Treat synthesis-only area and power as `"floorplan_proxy"` fidelity (`authoritative: false` below `min_fidelity: cts_proxy`): post-synthesis power is typically −35% to −43% optimistic and pre-route area is vulnerable to post-route timing-repair upsizing / area inflation (which can invert candidate rankings). Verify textbook synthesis knobs (`ABC_AREA=1`, high `CORE_UTILIZATION`, area/timing effort flags) by measurement rather than assumption
 
 ### Optimisation Strategy by Priority
 | Priority | Approach |
@@ -248,6 +251,7 @@ When used inside OpenROAD Flow Scripts (ORFS) or LibreLane, the Yosys log appear
 4. Ungroup small modules for better cross-boundary optimisation
 5. Review critical paths manually — restructure RTL if path cannot close
 6. Run incremental compile after initial compile to address remaining violations
+7. Evaluate compile retries against the previous run via `tools/ppa_score.py --design-state design_state.json --compare-prev <prev> --curr <curr> --fidelity floorplan_proxy --json` (hard timing/LEC/unmapped gates stay non-negotiable; note `floorplan_proxy` caution on power optimism and post-route area inflation)
 
 ### QoR Metrics to Evaluate
 - WNS: ≥ `design_state.constraints.timing.wns_ns_target` at worst-case corner for sign-off (default: 0)
@@ -340,6 +344,7 @@ required — every compared synthesis must use the same clock.
 - `constraints.timing.tns_ns_target` (default: 0) — TNS sign-off threshold
 - `constraints.timing.fanout_max` (default: 32) — `set_max_fanout` value
 - `constraints.timing.clk_uncertainty_ps` (default: null → use 200–500 ps rule-of-thumb)
+- `constraints.objective` (default: `mode: "satisfice"`, `profile: "balanced"`, `min_fidelity: "cts_proxy"`) — optional PPA preference; never triggers `constraint_gap` when absent
 
 ---
 

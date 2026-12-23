@@ -136,9 +136,8 @@ Resume from step: `openlane --from <step_name> <config.json>`
 
 **Agent procedure after run:**
 1. Identify the last successfully completed stage from log timestamps or exit codes
-2. Read the log for each completed stage and extract the relevant QoR metrics
-   (WNS, DRC count, congestion, IR drop) defined in the `## Stage:` sections below
-3. Apply loop-back rules from this skill; correct the input config or constraints
+2. Read the log and per-stage JSON (`2_1_floorplan.json`, `4_1_cts.json`, `5_2_route.json`, `6_report.json`) or `wrap-openroad.sh` summary (`wns_ns`, `tns_ns`, `hold_wns_ns`, `stdcell_area_um2`, `power_mw`, `power_breakdown_mw`, `drc_violations`) for each completed stage, and extract the relevant QoR metrics (WNS, DRC count, congestion, IR drop) defined in the `## Stage:` sections below
+3. Apply loop-back rules from this skill (and score multi-metric PPA retries with `tools/ppa_score.py --compare-prev <prev> --curr <curr>`); correct the input config or constraints
 4. Re-invoke from the failed stage using the resume command above
 
 ---
@@ -153,6 +152,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 5. Blockages: hard blockages around analog/RF macros
 6. Aspect ratio: keep close to 1:1 unless package constrains otherwise
 7. Voltage island boundaries must align to row boundaries
+8. Read optional `design_state.constraints.objective` (`mode`, `profile`, `weights`, `min_fidelity`) at floorplan entry (defaults to `mode: "satisfice"`; never triggers `constraint_gap` when absent). When exploring floorplan/placement/CTS knobs (`CORE_UTILIZATION`, synthesis recipes, clock tree settings), follow the **two-fidelity screening rule**: screen candidates at **post-CTS (`4_1_cts.json`, `cts_proxy`)** via `tools/ppa_score.py --orfs-run <name>=<dir> --fidelity cts_proxy` (~5× faster than detailed route, within ~1–2% of final feasible area/power and ~0.06 ns WNS), and promote only feasible Pareto winners to full detailed route + extraction + sign-off STA/power/DRC (`signoff` fidelity). Locate `tools/ppa_score.py` in the repo checkout or `<data>/chip-design-agents/digital/runtime/tools/ppa_score.py`
 
 ### QoR Metrics to Evaluate
 - Estimated congestion (H and V): flag if > 80%
@@ -201,6 +201,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 4. Useful skew: only with explicit sign-off approval
 5. Clock gating: integrate into CTS; verify enable pin timing
 6. Multi-clock: handle each domain independently; check CDC after CTS
+7. **Post-CTS screening gate (`4_1_cts.json`, `cts_proxy`):** when sweeping floorplan, placement, synthesis, or CTS knobs, score candidates here with `tools/ppa_score.py --orfs-run <name>=<dir> --fidelity cts_proxy` (~5× faster than detailed route, within ~1–2% of final feasible area/power and ~0.06 ns WNS) and promote only feasible Pareto winners to `routing` + `extraction` + `signoff`
 
 ### QoR Metrics to Evaluate
 - Global skew per domain: flag if > 1.5× `design_state.constraints.timing.skew_ps_max` ps (default threshold: 150 ps)
@@ -286,6 +287,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 5. ECO: formal ECO → place in reserved sites → re-route ECO nets
 6. Do not modify scan chain order without DFT approval
 7. Apply POCV/AOCV per foundry sign-off agreement
+8. Read `power_mw`, `hold_wns_ns`, and `stdcell_area_um2` from `wrap-openroad.sh` (or sign-off STA/ORFS JSON) and evaluate multi-metric optimization retries with `tools/ppa_score.py --design-state design_state.json --compare-prev <prev> --curr <curr> --json`
 
 ### QoR Metrics to Evaluate
 - WNS: ≥ `design_state.constraints.timing.wns_ns_target` (default: 0) all corners
@@ -313,6 +315,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 4. Voltage islands: verify IR drop per domain
 5. Always-on logic: verify correct library cells
 6. Power gating: verify wakeup/shutdown sequences before routing changes
+7. Evaluate multi-metric retries using `wrap-openroad.sh` (`power_mw`, `hold_wns_ns`, `stdcell_area_um2`) or ORFS/sign-off JSON via `tools/ppa_score.py --design-state design_state.json --compare-prev <prev> --curr <curr> --json`
 
 ### QoR Metrics to Evaluate
 - Total power: within `design_state.constraints.power.power_mw` budget
@@ -336,6 +339,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 3. Reclaim unused standard cell sites
 4. Do not drop WNS margin below 50 ps buffer
 5. Re-run DRC after any area ECO
+6. Evaluate multi-metric retries using `wrap-openroad.sh` (`power_mw`, `hold_wns_ns`, `stdcell_area_um2`) or ORFS/sign-off JSON via `tools/ppa_score.py --design-state design_state.json --compare-prev <prev> --curr <curr> --json`
 
 ### QoR Metrics to Evaluate
 - Core utilisation: target `design_state.constraints.area.utilization_pct_target`% (default: 75%); hard limit `design_state.constraints.area.utilization_pct_max`% (default: 85%)
@@ -814,6 +818,7 @@ clock and corners.
 - `constraints.area.utilization_pct_max` (default: 85) — hard utilisation ceiling %
 - `constraints.power.leakage_pct_max` (default: 15) — leakage as % of total power
 - `constraints.power.ir_drop_pct_max` (default: 5) — IR drop limit as % of VDD
+- `constraints.objective` (default: `mode: "satisfice"`, `profile: "balanced"`, `min_fidelity: "cts_proxy"`) — optional PPA preference; never triggers `constraint_gap` when absent
 
 ---
 
