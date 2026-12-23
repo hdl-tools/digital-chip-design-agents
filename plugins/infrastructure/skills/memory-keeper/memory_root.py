@@ -30,9 +30,9 @@ cache holds it.
 ``--init`` run from a checkout (or the npm package) also installs the runtime tree at
 ``runtime_install_path()`` (``<data>/chip-design-agents/<FLAVOR>/runtime``): the EDA
 wrappers, MCP servers and configs, this resolver, ``distill.py`` and the analysis tools
-``tools/experience_search.py`` and ``tools/qor_trends.py``, laid out as in the repository
-so their repo-relative imports keep working. Agents look for wrappers there after a
-checkout and the plugin cache; ``mcp-*.json`` configs point at it.
+``tools/experience_search.py``, ``tools/qor_trends.py`` and ``tools/ppa_score.py``, laid
+out as in the repository so their repo-relative imports keep working. Agents look for
+wrappers there after a checkout and the plugin cache; ``mcp-*.json`` configs point at it.
 
 Printing the root also reminds, on stderr, which domains have
 ``DISTILL_EVERY`` or more experience records since memory-keeper last distilled
@@ -118,6 +118,7 @@ RUNTIME_ENTRIES = (
     "plugins/infrastructure/skills/memory-keeper/distill.py",
     "tools/experience_search.py",
     "tools/qor_trends.py",
+    "tools/ppa_score.py",
 )
 
 

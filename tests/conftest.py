@@ -42,6 +42,11 @@ def experience_search():
 
 
 @pytest.fixture(scope="session")
+def ppa_score():
+    return _load("ppa_score", "tools/ppa_score.py")
+
+
+@pytest.fixture(scope="session")
 def fixtures_dir() -> Path:
     return FIXTURES
 

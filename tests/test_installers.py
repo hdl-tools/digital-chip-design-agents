@@ -160,7 +160,7 @@ def _assert_runtime_tree(home: Path) -> None:
     for wrapper in WRAPPERS:
         path = rt / "plugins/infrastructure/tools" / wrapper
         assert path.is_file() and os.access(path, os.X_OK), f"runtime: {wrapper}"
-    for rel in ("tools/experience_search.py", "tools/qor_trends.py",
+    for rel in ("tools/experience_search.py", "tools/qor_trends.py", "tools/ppa_score.py",
                 "plugins/infrastructure/skills/memory-keeper/memory_root.py",
                 "plugins/infrastructure/skills/memory-keeper/distill.py"):
         assert (rt / rel).is_file(), f"runtime: {rel}"

@@ -16,6 +16,7 @@
     "memory/",
     "tools/experience_search.py",
     "tools/qor_trends.py",
+    "tools/ppa_score.py",
     ".claude-plugin/",
     "README.md",
     "LICENSE"
