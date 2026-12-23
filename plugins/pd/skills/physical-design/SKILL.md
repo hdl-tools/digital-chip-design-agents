@@ -137,7 +137,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 **Agent procedure after run:**
 1. Identify the last successfully completed stage from log timestamps or exit codes
 2. Read the log and per-stage JSON (`2_1_floorplan.json`, `4_1_cts.json`, `5_2_route.json`, `6_report.json`) or `wrap-openroad.sh` summary (`wns_ns`, `tns_ns`, `hold_wns_ns`, `stdcell_area_um2`, `power_mw`, `power_breakdown_mw`, `drc_violations`) for each completed stage, and extract the relevant QoR metrics (WNS, DRC count, congestion, IR drop) defined in the `## Stage:` sections below
-3. Apply loop-back rules from this skill (and score multi-metric PPA retries with `tools/ppa_score.py --compare-prev <prev> --curr <curr>`); correct the input config or constraints
+3. Apply loop-back rules from this skill (and score multi-metric PPA retries with `tools/ppa_score.py --design-state design_state.json --compare-prev <prev> --curr <curr> --json`); correct the input config or constraints
 4. Re-invoke from the failed stage using the resume command above
 
 ---
@@ -152,7 +152,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 5. Blockages: hard blockages around analog/RF macros
 6. Aspect ratio: keep close to 1:1 unless package constrains otherwise
 7. Voltage island boundaries must align to row boundaries
-8. Read optional `design_state.constraints.objective` (`mode`, `profile`, `weights`, `min_fidelity`) at floorplan entry (defaults to `mode: "satisfice"`; never triggers `constraint_gap` when absent). When exploring floorplan/placement/CTS knobs (`CORE_UTILIZATION`, synthesis recipes, clock tree settings), follow the **two-fidelity screening rule**: screen candidates at **post-CTS (`4_1_cts.json`, `cts_proxy`)** via `tools/ppa_score.py --orfs-run <name>=<dir> --fidelity cts_proxy` (~5× faster than detailed route, within ~1–2% of final feasible area/power and ~0.06 ns WNS), and promote only feasible Pareto winners to full detailed route + extraction + sign-off STA/power/DRC (`signoff` fidelity). Locate `tools/ppa_score.py` in the repo checkout or `<data>/chip-design-agents/digital/runtime/tools/ppa_score.py`
+8. Read optional `design_state.constraints.objective` (`mode`, `profile`, `weights`, `min_fidelity`) at floorplan entry (defaults to `mode: "satisfice"`; never triggers `constraint_gap` when absent). When exploring floorplan/placement/CTS knobs (`CORE_UTILIZATION`, synthesis recipes, clock tree settings), follow the **two-fidelity screening rule**: screen candidates at **post-CTS (`4_1_cts.json`, `cts_proxy`)** via `tools/ppa_score.py --design-state design_state.json --orfs-run <name>=<dir> --fidelity cts_proxy --json` (~5× faster than detailed route, within ~1–2% of final feasible area/power and ~0.06 ns WNS), and promote only feasible Pareto winners to full detailed route + extraction + sign-off STA/power/DRC (`signoff` fidelity). Locate `tools/ppa_score.py` in the repo checkout or `<data>/chip-design-agents/digital/runtime/tools/ppa_score.py`
 
 ### QoR Metrics to Evaluate
 - Estimated congestion (H and V): flag if > 80%
@@ -201,7 +201,7 @@ Resume from step: `openlane --from <step_name> <config.json>`
 4. Useful skew: only with explicit sign-off approval
 5. Clock gating: integrate into CTS; verify enable pin timing
 6. Multi-clock: handle each domain independently; check CDC after CTS
-7. **Post-CTS screening gate (`4_1_cts.json`, `cts_proxy`):** when sweeping floorplan, placement, synthesis, or CTS knobs, score candidates here with `tools/ppa_score.py --orfs-run <name>=<dir> --fidelity cts_proxy` (~5× faster than detailed route, within ~1–2% of final feasible area/power and ~0.06 ns WNS) and promote only feasible Pareto winners to `routing` + `extraction` + `signoff`
+7. **Post-CTS screening gate (`4_1_cts.json`, `cts_proxy`):** when sweeping floorplan, placement, synthesis, or CTS knobs, score candidates here with `tools/ppa_score.py --design-state design_state.json --orfs-run <name>=<dir> --fidelity cts_proxy --json` (~5× faster than detailed route, within ~1–2% of final feasible area/power and ~0.06 ns WNS) and promote only feasible Pareto winners to `routing` + `extraction` + `signoff`
 
 ### QoR Metrics to Evaluate
 - Global skew per domain: flag if > 1.5× `design_state.constraints.timing.skew_ps_max` ps (default threshold: 150 ps)
