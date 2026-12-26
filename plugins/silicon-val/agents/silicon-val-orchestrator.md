@@ -59,11 +59,12 @@ yourself; tell the user which one would help.
 <!-- END SHARED:wrapper-location -->
 
 ## Loop-Back Rules
-- ate_pattern_bringup FAIL (board/power/JTAG setup fault)   → bringup_prep            (max 2×) `input_setup`
-- ate_pattern_bringup FAIL (timing-set / strobe calibration) → ate_pattern_bringup    (max 3×) `timing`
-- silicon_characterization FAIL (shmoo anomaly / margin gap) → failure_triage         (unlimited) `timing`
-- failure_triage: test-program or load-board setup bug       → ate_pattern_bringup    (max 3×) `input_setup`
-- failure_triage: confirmed silicon bug (ECO / respin / FW)  → escalate upstream      `functional` (Stage Gating item 4 — report localized failure evidence and classification for RTL/PD/STA/firmware)
+- ate_pattern_bringup FAIL (board/power/JTAG bring-up fault)  → bringup_prep            (max 2×) `connectivity`
+- ate_pattern_bringup FAIL (timing-set / strobe calibration)  → ate_pattern_bringup     (max 3×) `timing`
+- silicon_characterization FAIL (shmoo anomaly / margin gap)  → failure_triage          (unlimited) `timing`
+- failure_triage: ATE test-program or load-board script bug   → ate_pattern_bringup     (max 3×) `tool_error`
+- failure_triage: confirmed silicon bug (ECO / respin / FW)   → escalate upstream       `functional` (Stage Gating item 4 — report localized failure evidence and classification for RTL/PD/STA/firmware)
+- ate_pattern_bringup FAIL (wrong STIL/WGL/pin-map input set) → escalate                `input_setup`
 - ate_pattern_bringup / silicon_characterization FAIL (no ATE/hardware available) → escalate `tool_missing` (record unchecked items as `not checked` with reason and withhold `silicon_val.signoff=true`)
 
 ## Sign-off Criteria

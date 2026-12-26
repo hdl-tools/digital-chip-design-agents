@@ -3490,3 +3490,20 @@ def test_silicon_val_plugin_contract():
     assert '"supersedes": null' in orch
     assert "open `fix_request`" not in orch
 
+
+def test_silicon_val_review_fixes():
+    """Verify Important final-review findings:
+    (1) silicon-val-orchestrator Loop-Back Rules never loop back on `input_setup` (only escalate);
+    (2) README.md header/At a Glance/pipeline counts match 18 plugins / 19 skills / 16 domains."""
+    orch = _read(REPO_ROOT / "plugins" / "silicon-val" / "agents" / "silicon-val-orchestrator.md")
+    loop_back = orch.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    for line in loop_back.splitlines():
+        if "`input_setup`" in line:
+            assert "escalate" in line, f"input_setup must escalate, not loop back: {line}"
+
+    readme = _read(REPO_ROOT / "README.md")
+    assert "18 plugins · 19 skill files · 16 chip-design domains" in readme
+    assert "**18** plugins | **18** orchestrator agents | **19** skills" in readme
+    assert "**16** chip-design domains" in readme
+    assert "The 16 design domains" in readme
+

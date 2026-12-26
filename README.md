@@ -1,7 +1,7 @@
 # digital-chip-design-agents
 
 > Claude Code marketplace plugin — full digital chip design pipeline.  
-> 16 plugins · 17 skill files · 14 chip-design domains + infrastructure + pipeline orchestrator · closed-loop verification↔RTL feedback.
+> 18 plugins · 19 skill files · 16 chip-design domains + infrastructure + pipeline orchestrator · closed-loop multi-servicer feedback.
 
 [![Validate](https://github.com/hdl-tools/digital-chip-design-agents/actions/workflows/validate.yml/badge.svg)](https://github.com/hdl-tools/digital-chip-design-agents/actions/workflows/validate.yml)
 
@@ -11,17 +11,17 @@
 
 | | | |
 |:---:|:---:|:---:|
-| **16** plugins | **16** orchestrator agents | **17** skills |
-| **14** chip-design domains | **12** failure classes | **3** recovery strategies |
+| **18** plugins | **18** orchestrator agents | **19** skills |
+| **16** chip-design domains | **12** failure classes | **3** recovery strategies |
 | **1** shared `design_state.json` | **2**-tier persistent memory | **5** supported AI assistants |
 
 ```mermaid
 pie showData
     title Plugins by pipeline phase
     "Front end (architecture, RTL, HLS, verification, formal)" : 5
-    "Implementation (synthesis, DFT, STA, PD)" : 4
+    "Implementation (synthesis, DFT, STA, PD, power-intent)" : 5
     "Integration and memory IP (SoC, memory-ip)" : 2
-    "Software and prototyping (compiler, firmware, FPGA)" : 3
+    "Software, prototyping and silicon val (compiler, firmware, FPGA, silicon-val)" : 4
     "Support (infrastructure, pipeline meta)" : 2
 ```
 
@@ -53,9 +53,9 @@ For the install script, selective marketplace install, other AI assistants
 
 ## The Pipeline
 
-The 14 design domains connect into one spec→tape-out pipeline. Infrastructure prepares the
-tools first. The pipeline orchestrator closes the loops between domains: verification and
-formal back to RTL, and timing or area problems back to architecture.
+The 16 design domains connect into one spec→tape-out→post-silicon pipeline. Infrastructure prepares the
+tools first. The pipeline orchestrator closes the loops between domains: verification, formal, and STA
+back to RTL/synthesis/PD/power-intent, and timing or area problems back to architecture.
 
 ```mermaid
 flowchart TD
