@@ -1,0 +1,83 @@
+{
+  "format_version": "1.5",
+  "design_name": "example_low_power_soc",
+  "created_at": "2026-12-26T08:00:00Z",
+  "updated_at": "2026-12-26T08:30:00Z",
+  "cross_domain_iteration_count": 1,
+  "pipeline_session_id": "ps_20261226_080000",
+  "pipeline_config": {
+    "max_cross_domain_iterations": 3
+  },
+  "pending_approval": null,
+  "fix_requests": [
+    {
+      "id": "fr_ps_20261226_080000_20261226_080500_001",
+      "created_at": "2026-12-26T08:05:00Z",
+      "updated_at": "2026-12-26T08:25:00Z",
+      "created_by": "sta-orchestrator",
+      "route_to": "power-intent",
+      "failure_class": "power_area",
+      "retry_strategy": "refine",
+      "test_name": "multi_voltage_ss_0p8v_125c",
+      "property_or_assertion": null,
+      "seed": null,
+      "waveform_path": null,
+      "log_path": "sta/reports/mv_crossing_001.rpt",
+      "suspected_rtl": {
+        "module": "dsp_subsystem",
+        "signal": "irq_out",
+        "file": null,
+        "line_range": [0, 0],
+        "basis": "traced"
+      },
+      "summary": "Missing low-to-high level shifter strategy on dsp_subsystem/irq_out crossing PD_DSP (0.8V) to PD_AON (1.0V)",
+      "expected_behavior": "Every PD_DSP -> PD_AON crossing has an explicit UPF level-shifter and isolation strategy",
+      "observed_behavior": "irq_out crosses 0.8V -> 1.0V boundary without set_level_shifter strategy",
+      "session_id": "ps_20261226_080000",
+      "status": "fixed",
+      "rtl_response": null,
+      "servicer_response": {
+        "fixed_at": "2026-12-26T08:25:00Z",
+        "diff_summary": "Added set_level_shifter -rule low_to_high -location parent and set_isolation -clamp_value 0 for dsp_subsystem/irq_out in soc.upf; UPF syntax=0 errors, static_lp_errors=0.",
+        "files_changed": ["upf/soc.upf"],
+        "commit_ref": null
+      },
+      "history": [
+        {
+          "timestamp": "2026-12-26T08:05:00Z",
+          "agent": "sta-orchestrator",
+          "from_status": null,
+          "to_status": "open",
+          "note": "Missing UPF level-shifter strategy detected during multi-voltage STA"
+        },
+        {
+          "timestamp": "2026-12-26T08:10:00Z",
+          "agent": "power-intent-orchestrator",
+          "from_status": "open",
+          "to_status": "claimed",
+          "note": "Claimed by pipeline-orchestrator dispatch #1"
+        },
+        {
+          "timestamp": "2026-12-26T08:25:00Z",
+          "agent": "power-intent-orchestrator",
+          "from_status": "claimed",
+          "to_status": "fixed",
+          "note": "Added level-shifter and isolation strategy; static LP clean"
+        }
+      ]
+    }
+  ],
+  "power_intent": {
+    "upf_version": "2.1",
+    "upf_file": "upf/soc.upf",
+    "upf_md5": "d41d8cd98f00b204e9800998ecf8427e",
+    "power_domains": ["PD_AON", "PD_DSP"],
+    "pst_states": 3,
+    "static_lp_errors": 0,
+    "missing_iso_count": 0,
+    "missing_ls_count": 0,
+    "pa_sim_pass_rate_pct": 100.0,
+    "signoff": true
+  },
+  "history": []
+}

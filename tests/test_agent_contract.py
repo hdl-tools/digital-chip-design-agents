@@ -3310,7 +3310,7 @@ def test_fix_request_route_to_schema_contract():
     schema = json.loads(_read(SCHEMA))
     fr = schema["$defs"]["fixRequest"]
     props = fr["properties"]
-    assert props["route_to"].get("enum") == ["rtl-design", "synthesis", "pd"]
+    assert props["route_to"].get("enum") == ["rtl-design", "synthesis", "pd", "power-intent"]
     assert {"timing", "power_area", "drc_lvs"}.issubset(set(props["failure_class"]["enum"]))
     assert "servicer_response" in props
     legacy = json.loads(_read(EXAMPLES / "design_state.fix_request.json"))
@@ -3320,6 +3320,7 @@ def test_fix_request_route_to_schema_contract():
 @pytest.mark.parametrize("name", [
     "design_state.route_to_pd.json",
     "design_state.route_to_synthesis.json",
+    "design_state.route_to_power_intent.json",
 ])
 def test_route_to_positive_examples_validate(name):
     state = json.loads(_read(EXAMPLES / name))
@@ -3348,6 +3349,7 @@ def test_pipeline_orchestrator_multi_servicer_route_to():
     assert "chip-design-rtl:rtl-design-orchestrator" in dispatch
     assert "chip-design-synthesis:synthesis-orchestrator" in dispatch
     assert "chip-design-pd:physical-design-orchestrator" in dispatch
+    assert "chip-design-power-intent:power-intent-orchestrator" in dispatch
     assert "route_to" in dispatch and "summary" in dispatch and "divergence" in dispatch.lower()
 
     await_c = _flat(_pipeline_stage("await_completion"))
@@ -3368,6 +3370,7 @@ def test_pipeline_orchestrator_multi_servicer_route_to():
     assert "servicer_response" in skill_text
     assert "chip-design-pd:physical-design-orchestrator" in skill_text
     assert "chip-design-synthesis:synthesis-orchestrator" in skill_text
+    assert "chip-design-power-intent:power-intent-orchestrator" in skill_text
     assert "forward-compatible scaffolding only" not in skill_text
     assert "NOT yet implemented" not in skill_text
 

@@ -135,15 +135,16 @@ For each open `fix_request` (process one at a time, earliest `created_at` first;
    - `rtl-design` (or absent) → `subagent_type: chip-design-rtl:rtl-design-orchestrator`
    - `synthesis`              → `subagent_type: chip-design-synthesis:synthesis-orchestrator`
    - `pd`                     → `subagent_type: chip-design-pd:physical-design-orchestrator`
+   - `power-intent`           → `subagent_type: chip-design-power-intent:power-intent-orchestrator`
    Spawn the resolved servicer orchestrator via the Agent tool and pass `fix_request.id` in the prompt so the child locates its work item.
 4. The servicer orchestrator runs to completion (synchronous — block until done).
 
 ### await_completion
 Read `design_state.json`. Verify the `fix_request` entry now has `status=fixed` and its
 response object populated: `rtl_response` when `route_to` is absent or `"rtl-design"`, or
-`servicer_response` when `route_to` is `"synthesis"` or `"pd"`. If `status` is still
-`claimed` (the servicer terminated early without closing), mark the entry `status=abandoned`
-and proceed to escalation.
+`servicer_response` when `route_to` is `"synthesis"`, `"pd"`, or `"power-intent"`. If `status`
+is still `claimed` (the servicer terminated early without closing), mark the entry
+`status=abandoned` and proceed to escalation.
 
 For `rtl-design`, the RTL orchestrator sets `status=fixed` only after the fix passes its own
 `lint_check`, and records the post-fix lint result in `rtl_response.diff_summary`. A fix it
@@ -175,7 +176,8 @@ Apply the decision table in the pipeline-orchestration skill (Programmatic branc
 - If the re-verifier's `failure_class=resource_limit` OR `suggested_next_step=abandon`:
   escalate immediately.
 - If the terminal entry of the re-verifier, or of the routed servicer (`rtl-design`,
-  `synthesis`, or `pd`) before it, carries `failure_class=input_setup`: escalate immediately.
+  `synthesis`, `pd`, or `power-intent`) before it, carries `failure_class=input_setup`:
+  escalate immediately.
   The tool ran on the wrong inputs (filelist, include path, config, generated headers), so the
   design was never evaluated: do not open a `fix_request`, do not re-dispatch either
   orchestrator, and carry the child's `reason` — the input to repoint — into
@@ -465,9 +467,9 @@ Each stage must return:
 1. Read the pipeline-orchestration skill before the first stage.
 2. **Anti-recursion guard**: if this agent detects it was spawned by another orchestrator for monitoring/inspection (i.e., provenance indicates passive/orchestrator-originated without escalation) AND NOT when the trigger is a verification/formal/STA escalation path that should dispatch a servicer subagent, read `design_state.json` and return a read-only summary of open fix_requests without dispatching any subagent. Allow dispatching subagents when `triggering_reason == "formal_escalation"`, `"verification"`, or `"sta_escalation"`. Do not create a nested loop for passive monitoring.
 3. Increment `cross_domain_iteration_count` in `design_state.json` **before** each dispatch — not after, and `arch_refinement_iteration_count` before each architecture dispatch. This ensures an interrupted run does not silently reset a counter.
-4. Never modify `fix_requests[]` fields owned by the producer (`verification-orchestrator`, `formal-orchestrator`, `sta-orchestrator`) or servicer (`rtl-design-orchestrator`, `synthesis-orchestrator`, `physical-design-orchestrator`) agents. Only set `cross_domain_iteration_count`, `pipeline_session_id`, `pipeline_config`, `pending_approval`, archive resolved entries in `archive_fix_requests[]`, and append to `history[]`. In the refinement branch you may also set `architecture.refinement_request.status` and `claimed_at` (`claim_refinement`, `dispatch_architecture`), and the `signoff`, `sim_signoff`, `formal_signoff` and `stale_reason` keys listed in `invalidate_downstream` — nothing else under `architecture` or another domain's key. You own `arch_refinement_iteration_count` and `refinement_replay`; no other orchestrator writes them. You may append a `refinement_replay` approval to `approved_checkpoints[]` only when the prompt asks for it. Never set a domain's `signoff` to `true` or clear its `stale_reason`: only that domain's orchestrator, signing off, does that.
+4. Never modify `fix_requests[]` fields owned by the producer (`verification-orchestrator`, `formal-orchestrator`, `sta-orchestrator`) or servicer (`rtl-design-orchestrator`, `synthesis-orchestrator`, `physical-design-orchestrator`, `power-intent-orchestrator`) agents. Only set `cross_domain_iteration_count`, `pipeline_session_id`, `pipeline_config`, `pending_approval`, archive resolved entries in `archive_fix_requests[]`, and append to `history[]`. In the refinement branch you may also set `architecture.refinement_request.status` and `claimed_at` (`claim_refinement`, `dispatch_architecture`), and the `signoff`, `sim_signoff`, `formal_signoff` and `stale_reason` keys listed in `invalidate_downstream` — nothing else under `architecture` or another domain's key. You own `arch_refinement_iteration_count` and `refinement_replay`; no other orchestrator writes them. You may append a `refinement_replay` approval to `approved_checkpoints[]` only when the prompt asks for it. Never set a domain's `signoff` to `true` or clear its `stale_reason`: only that domain's orchestrator, signing off, does that.
 5. Do not invoke this orchestrator in parallel with itself. If you detect an in-flight `claimed` entry with a recent `updated_at`, exit and tell the user to wait.
-6. Spawning is strictly sequential: the routed servicer run (`rtl-design`, `synthesis`, or `pd`) must complete before re-verify is spawned, the fix loop must finish before the architecture orchestrator is spawned, and each replay domain must finish (and be checked) before the next is spawned. Never run two replay domains in parallel: each consumes the one before it.
+6. Spawning is strictly sequential: the routed servicer run (`rtl-design`, `synthesis`, `pd`, or `power-intent`) must complete before re-verify is spawned, the fix loop must finish before the architecture orchestrator is spawned, and each replay domain must finish (and be checked) before the next is spawned. Never run two replay domains in parallel: each consumes the one before it.
 7. Read `<MEM>/meta/knowledge.md` before the first stage. Write an experience record to `<MEM>/meta/experiences.jsonl` on every termination path.
 
 <!-- BEGIN SHARED:long-running-jobs (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
