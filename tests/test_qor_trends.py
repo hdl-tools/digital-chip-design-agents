@@ -480,3 +480,13 @@ def test_power_intent_domain_registered(qor_trends):
     for metric in ("power_domains", "static_lp_errors", "missing_iso_count", "missing_ls_count", "pa_sim_pass_rate_pct"):
         assert metric in qor_trends.NUMERIC_METRICS["power-intent"]
     assert "pa_sim_pass_rate_pct" in qor_trends.HIGHER_IS_BETTER
+
+
+def test_silicon_val_domain_registered(qor_trends):
+    assert "silicon-val" in qor_trends.VALID_DOMAINS
+    assert "silicon-val" in qor_trends.NUMERIC_METRICS
+    for metric in ("ate_pattern_pass_pct", "vmin_v", "fmax_mhz", "silicon_power_mw", "open_errata_count"):
+        assert metric in qor_trends.NUMERIC_METRICS["silicon-val"]
+    assert "ate_pattern_pass_pct" in qor_trends.HIGHER_IS_BETTER
+    assert "fmax_mhz" in qor_trends.HIGHER_IS_BETTER
+

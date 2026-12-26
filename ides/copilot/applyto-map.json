@@ -11,6 +11,7 @@
   "soc":           "**/soc/**,**/ip/**,**/*integration*,**/*fabric*",
   "memory-ip":     "**/sram/**,**/*sram*,**/rf/**,**/*regfile*,**/*register_file*,**/*register-file*,**/*_rf.*,**/rom/**,**/rom.*,**/*_rom*,**/*rom_*,**/*_mem*,**/memory-ip/**,**/memory_ip/**,plugins/memory-ip/**",
   "power-intent":  "**/*.upf,**/upf/**,**/*power_intent*,**/power-intent/**,**/power_intent/**,plugins/power-intent/**",
+  "silicon-val":   "**/*.stil,**/*.wgl,**/ate/**,**/shmoo/**,**/bringup/**,**/silicon-val/**,**/silicon_val/**,plugins/silicon-val/**",
   "compiler":      "**/compiler/**,**/*.ll,**/*.td,**/llvm/**",
   "firmware":      "**/firmware/**,**/bsp/**,**/hal/**,**/rtos/**",
   "fpga":          "**/fpga/**,**/*.xdc,**/*.qsf,**/*.xpr,**/*.bit",

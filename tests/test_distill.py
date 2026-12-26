@@ -14,8 +14,8 @@ DISTILL = Path(__file__).resolve().parents[1] / \
 
 
 def test_every_valid_domain_has_metric_fields(distill):
-    # The 15 design domains, infrastructure and meta must each be registered.
-    assert len(distill.VALID_DOMAINS) == 17
+    # The 16 design domains, infrastructure and meta must each be registered.
+    assert len(distill.VALID_DOMAINS) == 18
     for dom in distill.VALID_DOMAINS:
         assert dom in distill.METRIC_FIELDS, f"{dom} missing from METRIC_FIELDS"
     assert "infrastructure" in distill.VALID_DOMAINS
@@ -257,3 +257,11 @@ def test_power_intent_domain_registered(distill):
     assert "power-intent" in distill.METRIC_FIELDS
     for metric in ("power_domains", "static_lp_errors", "missing_iso_count", "missing_ls_count", "pa_sim_pass_rate_pct"):
         assert metric in distill.METRIC_FIELDS["power-intent"]
+
+
+def test_silicon_val_domain_registered(distill):
+    assert "silicon-val" in distill.VALID_DOMAINS
+    assert "silicon-val" in distill.METRIC_FIELDS
+    for metric in ("ate_pattern_pass_pct", "vmin_v", "fmax_mhz", "silicon_power_mw", "open_errata_count"):
+        assert metric in distill.METRIC_FIELDS["silicon-val"]
+

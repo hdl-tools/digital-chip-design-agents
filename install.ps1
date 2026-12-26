@@ -49,6 +49,7 @@ $Plugins = @(
     "chip-design-sta",           "chip-design-hls",
     "chip-design-pd",            "chip-design-soc",
     "chip-design-memory-ip",     "chip-design-power-intent",
+    "chip-design-silicon-val",
     "chip-design-compiler",      "chip-design-firmware",
     "chip-design-fpga",          "chip-design-infrastructure",
     "chip-design-meta"
@@ -67,6 +68,7 @@ $PluginDirs = @{
     "chip-design-soc"          = "soc"
     "chip-design-memory-ip"    = "memory-ip"
     "chip-design-power-intent" = "power-intent"
+    "chip-design-silicon-val"  = "silicon-val"
     "chip-design-compiler"     = "compiler"
     "chip-design-firmware"       = "firmware"
     "chip-design-fpga"           = "fpga"
@@ -263,7 +265,8 @@ plugins = [
   "chip-design-sta",          "chip-design-hls",       "chip-design-pd",
   "chip-design-soc",          "chip-design-compiler",  "chip-design-firmware",
   "chip-design-fpga",         "chip-design-infrastructure",
-  "chip-design-memory-ip",    "chip-design-power-intent", "chip-design-meta",
+  "chip-design-memory-ip",    "chip-design-power-intent", "chip-design-silicon-val",
+  "chip-design-meta",
 ]
 
 cfg = {}
@@ -442,6 +445,7 @@ mode_display = {
     'soc':          ('chip-soc',          'SoC IP Integration'),
     'memory-ip':    ('chip-memory-ip',    'Memory IP Design'),
     'power-intent': ('chip-power-intent', 'Power Intent / UPF'),
+    'silicon-val':  ('chip-silicon-val',  'Silicon Validation / Debug'),
     'compiler':     ('chip-compiler',     'Compiler Toolchain'),
     'firmware':     ('chip-firmware',     'Embedded Firmware'),
     'fpga':         ('chip-fpga',         'FPGA Emulation'),

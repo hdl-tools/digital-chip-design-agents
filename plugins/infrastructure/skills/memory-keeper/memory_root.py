@@ -64,7 +64,7 @@ SEED_ROOT = REPO_ROOT / "memory"
 DOMAINS = (
     "architecture", "compiler", "dft", "firmware", "formal", "fpga", "hls",
     "infrastructure", "memory-ip", "meta", "pd", "power-intent", "rtl-design",
-    "soc", "sta", "synthesis", "verification",
+    "silicon-val", "soc", "sta", "synthesis", "verification",
 )
 RUNTIME_FILES = ("experiences.jsonl", "run_state.md")
 

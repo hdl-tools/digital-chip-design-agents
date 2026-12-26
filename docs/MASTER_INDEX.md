@@ -92,6 +92,7 @@
 | 10 | `SoC_IP_Integration_Flow.md` | IP procurement, SoC assembly | IP list + arch | Integrated SoC RTL |
 | 11 | `Memory_IP_Design_Flow.md` | Memory macro selection, array arch, repair, view QA | Memory requirements + PDK | Qualified memory IP + views |
 | — | `plugins/power-intent/` (`chip-design-power-intent`) | IEEE 1801 UPF domains, PST, ISO/LS/retention, static LP & PA sim | Arch + RTL + PVT corners | Golden UPF + PST handoff |
+| — | `plugins/silicon-val/` (`chip-design-silicon-val`) | Post-silicon bring-up, ATE patterns, PVT shmoo, scan-dump triage | Tape-out silicon + STIL/WGL | Silicon qualification & errata |
 | 12 | `Compiler_Toolchain_Flow.md` | LLVM/GCC backend for custom ISA | ISA spec | Validated toolchain |
 | 13 | `Embedded_Firmware_Flow.md` | BSP, drivers, RTOS, validation | Chip datasheet | Validated firmware |
 | 14 | `FPGA_Emulation_Flow.md` | FPGA port, bring-up, SW validation | ASIC RTL | FPGA prototype + SW |
@@ -353,6 +354,6 @@ All agents share this stage-output contract:
 └── sv-fpga-sw-validation/SKILL.md
 ```
 
-**Total: 17 Orchestrators | 15 Flow Documents | 18 Skill Files**
+**Total: 18 Orchestrators | 15 Flow Documents | 19 Skill Files**
 
 The tree above is the legacy per-stage skill layout and is kept for reference. Skills now live one per domain under `plugins/<domain>/skills/`.

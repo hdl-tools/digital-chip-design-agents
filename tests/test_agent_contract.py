@@ -1913,7 +1913,7 @@ def _memory_root_paragraph(path: Path) -> str:
 
 def test_memory_root_paragraph_is_identical_in_every_orchestrator():
     """The paragraph is not a synced shared block, so pin the copies together here."""
-    assert len(ORCHESTRATORS) == 17
+    assert len(ORCHESTRATORS) == 18
     paragraphs = {_rel(p): _memory_root_paragraph(p) for p in ORCHESTRATORS}
     assert len(set(paragraphs.values())) == 1, sorted(paragraphs)
 
@@ -2005,7 +2005,7 @@ DOMAIN_SKILLS_WITH_MEM = [p for p in SKILL_FILES if "## Pre-run Context" in _rea
 
 def test_domain_skills_carry_the_same_resolver_lookup_as_the_orchestrators():
     """Non-Claude installs inline only the skills, so each must carry the lookup itself."""
-    assert len(DOMAIN_SKILLS_WITH_MEM) == 15
+    assert len(DOMAIN_SKILLS_WITH_MEM) == 16
     snippet = _resolver_snippet()
     rules = _flat(_memory_root_paragraph(ORCHESTRATORS[0]))
     rules = rules[rules.index("`<MEM>` is the single line on stdout"):rules.index(" See the")]
@@ -2777,7 +2777,8 @@ OWN_DOMAIN_KEY = {
     "architecture": "architecture", "compiler": "compiler", "dft": "dft",
     "firmware": "firmware", "formal": "verification_status", "fpga": "fpga",
     "hls": "hls", "infrastructure": "environment", "memory-ip": "memory_ip",
-    "pd": "pd", "power-intent": "power_intent", "rtl-design": "rtl", "soc": "soc", "sta": "sta",
+    "pd": "pd", "power-intent": "power_intent", "rtl-design": "rtl",
+    "silicon-val": "silicon_val", "soc": "soc", "sta": "sta",
     "synthesis": "synthesis", "verification": "verification_status",
 }
 CHECKPOINT_GATE = re.compile(
@@ -2989,7 +2990,7 @@ def test_pipeline_doc_stage_table_matches_agents():
         for cells in [line.split("|")]
     }
     domain_agents = [a for a in AGENT_FILES if a.parent.parent.name != "meta"]
-    assert len(domain_agents) == 16
+    assert len(domain_agents) == 17
     missing = [_rel(a) for a in domain_agents if _stage_line(a) not in rows]
     assert not missing, f"docs/PIPELINE.md stage table is out of date for: {missing}"
     assert len(rows) == len(domain_agents), "docs/PIPELINE.md lists a stage sequence no agent has"
@@ -3008,7 +3009,7 @@ def test_every_manifest_carries_the_package_version():
     assert result.returncode == 0, result.stdout + result.stderr
     package = json.loads((REPO_ROOT / "package.json").read_text())["version"]
     plugins = sorted(REPO_ROOT.glob("plugins/*/.claude-plugin/plugin.json"))
-    assert len(plugins) == 17
+    assert len(plugins) == 18
     assert {json.loads(p.read_text())["version"] for p in plugins} == {package}
 
 
@@ -3448,6 +3449,61 @@ def test_power_intent_review_fixes():
 
     master_index = _read(REPO_ROOT / "docs" / "MASTER_INDEX.md")
     assert "chip-design-power-intent" in master_index
-    assert "17 Orchestrators" in master_index
-    assert "18 Skill Files" in master_index
+    assert "chip-design-silicon-val" in master_index
+    assert "18 Orchestrators" in master_index
+    assert "19 Skill Files" in master_index
+
+
+# ── Item 12: Silicon Validation / Debug Plugin (chip-design-silicon-val) ─────
+
+def test_silicon_val_plugin_contract():
+    """chip-design-silicon-val ships plugin.json, 5-stage silicon-validation SKILL.md,
+    and silicon-val-orchestrator.md with honest lab/ATE fallback and no unwired fix_request."""
+    manifest = json.loads(_read(REPO_ROOT / "plugins" / "silicon-val" / ".claude-plugin" / "plugin.json"))
+    assert manifest["name"] == "chip-design-silicon-val"
+    assert manifest["version"] == json.loads(_read(REPO_ROOT / "package.json"))["version"]
+
+    skill = _read(REPO_ROOT / "plugins" / "silicon-val" / "skills" / "silicon-validation" / "SKILL.md")
+    for heading in (
+        "## Purpose",
+        "## Stage: bringup_prep",
+        "## Stage: ate_pattern_bringup",
+        "## Stage: silicon_characterization",
+        "## Stage: failure_triage",
+        "## Stage: silicon_signoff",
+        "### Domain Rules",
+        "### QoR Metrics to Evaluate",
+        "### Common Issues & Fixes",
+        "### Output Required",
+    ):
+        assert heading in skill, f"silicon-validation SKILL.md missing {heading}"
+    assert "constraints.objective" in skill and "constraint_gap" in skill
+    assert "not checked" in skill.lower()
+
+    orch = _read(REPO_ROOT / "plugins" / "silicon-val" / "agents" / "silicon-val-orchestrator.md")
+    assert "chip-design-silicon-val:silicon-validation" in orch
+    assert (
+        "bringup_prep → ate_pattern_bringup → silicon_characterization → failure_triage → silicon_signoff"
+        in orch
+    )
+    assert '"silicon_val"' in orch
+    assert '"supersedes": null' in orch
+    assert "open `fix_request`" not in orch
+
+
+def test_silicon_val_review_fixes():
+    """Verify Important final-review findings:
+    (1) silicon-val-orchestrator Loop-Back Rules never loop back on `input_setup` (only escalate);
+    (2) README.md header/At a Glance/pipeline counts match 18 plugins / 19 skills / 16 domains."""
+    orch = _read(REPO_ROOT / "plugins" / "silicon-val" / "agents" / "silicon-val-orchestrator.md")
+    loop_back = orch.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    for line in loop_back.splitlines():
+        if "`input_setup`" in line:
+            assert "escalate" in line, f"input_setup must escalate, not loop back: {line}"
+
+    readme = _read(REPO_ROOT / "README.md")
+    assert "18 plugins · 19 skill files · 16 chip-design domains" in readme
+    assert "**18** plugins | **18** orchestrator agents | **19** skills" in readme
+    assert "**16** chip-design domains" in readme
+    assert "The 16 design domains" in readme
 
