@@ -2,12 +2,50 @@
 
 ## [Unreleased]
 
+## [1.11.0] — 2026-12-26
+
+Feasibility-first PPA objective scoring, outcome-weighted memory and QoR trending, opt-in
+Sky130 reference benchmark (#178), and unified plugin versioning (#175). Highlights:
+
+- **Feasibility-first PPA objective & deterministic scoring (#178).**
+  - Optional `constraints.objective` (`mode: satisfice | pareto | weighted`, `profile`,
+    `weights`, `min_fidelity`) and `fidelityLevel` (`analytical_est < mcpat_est <
+    floorplan_proxy < cts_proxy < signoff`) added to `docs/design_state.schema.json`
+    (backward-compatible with `format_version: "1.5"`; absent `objective` defaults to
+    `satisfice`).
+  - New stdlib-only `tools/ppa_score.py` (packaged in `install.sh`, `package.json`, and
+    `docs/INSTALL.md`) enforcing hard feasibility gates (verification, setup/hold timing,
+    DRC/LVS/LEC, hard area/power ceilings) before Pareto dominance, budget-anchored margin
+    utility, EDAP, ORFS stage JSON ingestion, and the 12-row `--compare-prev` / `--curr`
+    retry verdict table.
+  - `wrap-openroad.sh` and `wrap-opensta.sh` extract `power_mw` (internal/switching/leakage),
+    `hold_wns_ns`, and `stdcell_area_um2`.
+  - Shared Stage Gating rules (`tools/agent_shared_sections.md`, synced across all 15 domain
+    orchestrators) and PPA-bearing domain plugins (`architecture`, `synthesis`, `pd`, `sta`,
+    `hls`, `rtl-design`, `fpga`, `memory-ip`) adopt objective-aware retry gating and the
+    two-fidelity (`cts_proxy` screen → `signoff` confirm) workflow.
+- **Outcome-weighted memory & QoR trending (#178).**
+  - `memory-keeper/distill.py` summarizes PPA outcome stats and proxy-vs-signoff calibration
+    errors.
+  - `tools/experience_search.py` and `mcp-memory` apply outcome-weighted ranking.
+  - `tools/qor_trends.py` tracks `ppa_score` / `edap` and distinguishes valid multi-metric
+    trade-offs from dominated regressions.
+- **Opt-in Sky130 reference benchmark (#178).**
+  - `benchmarks/mac16/` ships a verified 5-candidate `sky130hd` MAC suite
+    (`baseline_sky130hd.json`, RTL/TB, `run_bench.py`, `README.md`) with a fast Docker-free
+    regression test in `tests/test_ppa_score.py`.
+- **Plugin versions follow the release (#175).**
+  - All 16 `plugin.json` files now stay in sync with `package.json` and `marketplace.json`
+    via `tools/set_version.py` (`--check` enforced in CI and `release.yml`).
+- **CI maintenance (#177).**
+  - Bumped `softprops/action-gh-release` in `.github/workflows/release.yml`.
+
 ### Plugin versions follow the release, so marketplace installs see updates
 
-- All 16 `plugin.json` files move to 1.10.0. They still read 1.2.2 to 1.5.0 on master after
-  the 1.10.0 release, because `release.yml` stamped the tag only into the npm package and the
-  release archive. Claude Code compares these versions to offer an update, so marketplace
-  installs would not have been offered 1.10.0.
+- All 16 `plugin.json` files moved to match the repository release version. Previously they
+  still read 1.2.2 to 1.5.0 on master after the 1.10.0 release, because `release.yml` stamped
+  the tag only into the npm package and the release archive. Claude Code compares these
+  versions to offer an update, so marketplace installs would not have been offered 1.10.0.
 - New `tools/set_version.py`: `X.Y.Z` sets `package.json`, `marketplace.json` and every
   `plugin.json` (only the version value changes); `--check` fails if any differs from
   `package.json`. CI runs `--check`; the release workflow refuses a tag that does not match
