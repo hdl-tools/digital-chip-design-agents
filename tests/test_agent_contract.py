@@ -3451,3 +3451,40 @@ def test_power_intent_review_fixes():
     assert "17 Orchestrators" in master_index
     assert "18 Skill Files" in master_index
 
+
+# ── Item 12: Silicon Validation / Debug Plugin (chip-design-silicon-val) ─────
+
+def test_silicon_val_plugin_contract():
+    """chip-design-silicon-val ships plugin.json, 5-stage silicon-validation SKILL.md,
+    and silicon-val-orchestrator.md with honest lab/ATE fallback and no unwired fix_request."""
+    manifest = json.loads(_read(REPO_ROOT / "plugins" / "silicon-val" / ".claude-plugin" / "plugin.json"))
+    assert manifest["name"] == "chip-design-silicon-val"
+    assert manifest["version"] == json.loads(_read(REPO_ROOT / "package.json"))["version"]
+
+    skill = _read(REPO_ROOT / "plugins" / "silicon-val" / "skills" / "silicon-validation" / "SKILL.md")
+    for heading in (
+        "## Purpose",
+        "## Stage: bringup_prep",
+        "## Stage: ate_pattern_bringup",
+        "## Stage: silicon_characterization",
+        "## Stage: failure_triage",
+        "## Stage: silicon_signoff",
+        "### Domain Rules",
+        "### QoR Metrics to Evaluate",
+        "### Common Issues & Fixes",
+        "### Output Required",
+    ):
+        assert heading in skill, f"silicon-validation SKILL.md missing {heading}"
+    assert "constraints.objective" in skill and "constraint_gap" in skill
+    assert "not checked" in skill.lower()
+
+    orch = _read(REPO_ROOT / "plugins" / "silicon-val" / "agents" / "silicon-val-orchestrator.md")
+    assert "chip-design-silicon-val:silicon-validation" in orch
+    assert (
+        "bringup_prep → ate_pattern_bringup → silicon_characterization → failure_triage → silicon_signoff"
+        in orch
+    )
+    assert '"silicon_val"' in orch
+    assert '"supersedes": null' in orch
+    assert "open `fix_request`" not in orch
+

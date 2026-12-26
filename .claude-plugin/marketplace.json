@@ -106,6 +106,14 @@
       "agents": ["./agents/power-intent-orchestrator.md"]
     },
     {
+      "name": "chip-design-silicon-val",
+      "description": "Silicon validation and post-silicon debug — lab/ATE bring-up, STIL/WGL pattern correlation, PVT shmoo characterization, scan-dump failure triage, and production silicon sign-off",
+      "source": "./plugins/silicon-val",
+      "strict": true,
+      "skills": ["./skills/silicon-validation"],
+      "agents": ["./agents/silicon-val-orchestrator.md"]
+    },
+    {
       "name": "chip-design-compiler",
       "description": "Compiler toolchain — LLVM/GCC backend, assembler, linker, runtime libs for custom ISA",
       "source": "./plugins/compiler",

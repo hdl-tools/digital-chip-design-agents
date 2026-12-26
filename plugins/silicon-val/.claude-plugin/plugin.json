@@ -1,0 +1,11 @@
+{
+  "name": "chip-design-silicon-val",
+  "version": "1.12.0",
+  "description": "Silicon validation and post-silicon debug — lab/ATE bring-up, STIL/WGL pattern correlation, PVT shmoo characterization, scan-dump failure triage, and production silicon sign-off",
+  "author": { "name": "chuanseng-ng", "url": "https://github.com/chuanseng-ng" },
+  "homepage": "https://github.com/hdl-tools/digital-chip-design-agents",
+  "repository": "https://github.com/hdl-tools/digital-chip-design-agents",
+  "license": "MIT",
+  "skills": ["./skills/silicon-validation"],
+  "agents": ["./agents/silicon-val-orchestrator.md"]
+}
