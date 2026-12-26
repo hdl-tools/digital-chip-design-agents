@@ -114,6 +114,14 @@
       "agents": ["./agents/silicon-val-orchestrator.md"]
     },
     {
+      "name": "chip-design-ams",
+      "description": "AMS integration — qualifying analog IP blocks (PLLs, ADCs, LDOs, SerDes), behavioral RNM/Verilog-A modeling, mixed-signal co-simulation, and peripheral firmware/PD handoff",
+      "source": "./plugins/ams",
+      "strict": true,
+      "skills": ["./skills/ams-integration"],
+      "agents": ["./agents/ams-orchestrator.md"]
+    },
+    {
       "name": "chip-design-compiler",
       "description": "Compiler toolchain — LLVM/GCC backend, assembler, linker, runtime libs for custom ISA",
       "source": "./plugins/compiler",

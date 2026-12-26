@@ -3507,3 +3507,44 @@ def test_silicon_val_review_fixes():
     assert "**16** chip-design domains" in readme
     assert "The 16 design domains" in readme
 
+
+# ── Item 12: AMS Integration Plugin (chip-design-ams) ────────────────────────
+
+def test_ams_plugin_contract():
+    """chip-design-ams ships plugin.json, 5-stage ams-integration SKILL.md, and
+    ams-orchestrator.md with honest AMS fallback, escalate-only input_setup, and no unwired fix_request."""
+    manifest = json.loads(_read(REPO_ROOT / "plugins" / "ams" / ".claude-plugin" / "plugin.json"))
+    assert manifest["name"] == "chip-design-ams"
+    assert manifest["version"] == json.loads(_read(REPO_ROOT / "package.json"))["version"]
+
+    skill = _read(REPO_ROOT / "plugins" / "ams" / "skills" / "ams-integration" / "SKILL.md")
+    for heading in (
+        "## Purpose",
+        "## Stage: analog_ip_qualification",
+        "## Stage: behavioral_modeling",
+        "## Stage: mixed_signal_cosim",
+        "## Stage: peripheral_fw_handoff",
+        "## Stage: ams_signoff",
+        "### Domain Rules",
+        "### QoR Metrics to Evaluate",
+        "### Common Issues & Fixes",
+        "### Output Required",
+    ):
+        assert heading in skill, f"ams-integration SKILL.md missing {heading}"
+    assert "constraints.objective" in skill and "constraint_gap" in skill
+    assert "not checked" in skill.lower()
+
+    orch = _read(REPO_ROOT / "plugins" / "ams" / "agents" / "ams-orchestrator.md")
+    assert "chip-design-ams:ams-integration" in orch
+    assert (
+        "analog_ip_qualification → behavioral_modeling → mixed_signal_cosim → peripheral_fw_handoff → ams_signoff"
+        in orch
+    )
+    assert '"ams"' in orch
+    assert '"supersedes": null' in orch
+    assert "open `fix_request`" not in orch
+    loop_back = orch.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    for line in loop_back.splitlines():
+        if "`input_setup`" in line or "`tool_missing`" in line:
+            assert "escalate" in line, f"must escalate, not loop back: {line}"
+
