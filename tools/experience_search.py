@@ -39,6 +39,7 @@ Options:
                              keyword (default: 50)
     --backend {auto,keyword,embedding}   Backend selection (default: auto)
     --memory-root PATH       Path to the memory/ directory (default: auto-detect)
+    --no-outcome-weight      Disable outcome-based score weighting
     --reindex                Rebuild the embedding cache for the domain, then exit
     --json                   Emit machine-readable JSON (always on for --reindex)
 
@@ -366,7 +367,39 @@ def _apply_filters(records: list[dict], filters: dict | None) -> tuple[list[dict
     return out, applied
 
 
-def _result_record(rec: dict, score: float, matched: list[str]) -> dict:
+def outcome_multiplier(rec: dict) -> float:
+    """Compute the outcome-based score multiplier for an experience record.
+
+    Combines signoff status (``signoff_achieved``) with bounded QoR delta
+    (``key_metrics.qor_delta``). Missing or malformed fields are treated as
+    neutral (1.0).
+    """
+    signoff = rec.get("signoff_achieved")
+    if signoff is True:
+        base = 1.0
+    elif signoff is False:
+        base = 0.65
+    else:
+        base = 1.0
+
+    delta_factor = 1.0
+    km = rec.get("key_metrics")
+    if isinstance(km, dict):
+        qor_delta = km.get("qor_delta")
+        if (isinstance(qor_delta, (int, float))
+                and not isinstance(qor_delta, bool)
+                and math.isfinite(qor_delta)):
+            if qor_delta > 0:
+                delta_factor = 1.0 + min(0.25, max(0.0, qor_delta))
+            elif qor_delta < 0:
+                delta_factor = max(0.75, 1.0 + qor_delta)
+
+    return base * delta_factor
+
+
+def _result_record(
+    rec: dict, score: float, matched: list[str], mult: float = 1.0,
+) -> dict:
     return {
         "score": round(score, 4),
         "matched_terms": matched,
@@ -375,6 +408,8 @@ def _result_record(rec: dict, score: float, matched: list[str]) -> dict:
         "design_name": rec.get("design_name"),
         "pdk": rec.get("pdk"),
         "tool_used": rec.get("tool_used"),
+        "signoff_achieved": rec.get("signoff_achieved"),
+        "outcome_multiplier": round(mult, 4),
         "key_metrics": rec.get("key_metrics") or {},
         "issues_encountered": rec.get("issues_encountered") or [],
         "fixes_applied": rec.get("fixes_applied") or [],
@@ -392,6 +427,7 @@ def query_experiences(
     memory_root: Path | None = None,
     backend: str = "auto",
     cache: bool = True,
+    outcome_weight: bool = True,
 ) -> dict:
     """Rank experience records for ``domain`` by relevance to ``query_text``.
 
@@ -420,10 +456,16 @@ def query_experiences(
     else:
         scored = _keyword_rank(query_tokens, candidates)
 
+    weighted: list[tuple[dict, float, list[str], float]] = []
+    for rec, raw_score, matched in scored:
+        mult = outcome_multiplier(rec) if outcome_weight else 1.0
+        adj_score = raw_score * mult if raw_score >= 0 else raw_score / mult
+        weighted.append((rec, adj_score, matched, mult))
+
     # Sort by score desc, tie-break newest timestamp first.
-    scored.sort(key=lambda t: (t[1], t[0].get("timestamp") or ""), reverse=True)
-    results = [_result_record(rec, score, matched)
-               for rec, score, matched in scored[:limit]]
+    weighted.sort(key=lambda t: (t[1], t[0].get("timestamp") or ""), reverse=True)
+    results = [_result_record(rec, score, matched, mult)
+               for rec, score, matched, mult in weighted[:limit]]
 
     return {
         "domain": domain,
@@ -540,6 +582,8 @@ def main(argv: list[str] | None = None) -> int:
                         default="auto", help="Backend selection")
     parser.add_argument("--memory-root", default=None,
                         help="Path to the memory/ directory")
+    parser.add_argument("--no-outcome-weight", action="store_true",
+                        help="Disable outcome-based score weighting")
     parser.add_argument("--reindex", action="store_true",
                         help="Rebuild the embedding cache, then exit")
     parser.add_argument("--json", action="store_true",
@@ -571,6 +615,7 @@ def main(argv: list[str] | None = None) -> int:
             filters=filters, limit=args.limit,
             min_records_threshold=args.min_records,
             memory_root=args.memory_root, backend=args.backend,
+            outcome_weight=not args.no_outcome_weight,
         )
     except Exception as exc:  # noqa: BLE001 — surface as exit-2 per CLI contract
         print(f"error: {exc}", file=sys.stderr)

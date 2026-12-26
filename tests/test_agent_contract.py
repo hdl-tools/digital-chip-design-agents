@@ -3041,3 +3041,262 @@ def test_set_version_rewrites_only_the_version(tmp_path):
     )
     drift = run("--check")
     assert drift.returncode == 1 and "plugins/pd/.claude-plugin/plugin.json" in drift.stdout
+
+
+def test_stage_gating_ppa_multi_metric_progress_rules():
+    """Shared Stage Gating item 7 must define deterministic multi-metric PPA retry
+    semantics via `tools/ppa_score.py --compare-prev` for `pareto`/`weighted` modes,
+    always revert hard-gate regressions, preserve single-metric `satisfice` default,
+    and keep No progress and Moved target strictly enforced."""
+    block = _flat(
+        _read(SHARED_SECTIONS)
+        .split("<!-- BLOCK stage-gating", 1)[1]
+        .split("<!-- END BLOCK", 1)[0]
+    )
+    item7 = block.split("7. **A retry must make measurable progress toward the same target.**", 1)[1]
+    for needle in (
+        '"satisfice"',
+        "`constraints.objective.mode`",
+        '"pareto"',
+        '"weighted"',
+        "`tools/ppa_score.py --compare-prev`",
+        "`verified: false`",
+        "feasible → infeasible",
+        "always revert",
+        '"improved"',
+        '"pareto_tradeoff"',
+        '"regressed"',
+        '"no_progress"',
+        '"infeasible"',
+        "**No progress** — two consecutive iterations leave the result where it was.",
+        "**Moved target**",
+        "A pass obtained by changing the target is not a pass.",
+    ):
+        assert needle in item7, f"stage-gating item 7 missing {needle!r}"
+
+
+@pytest.mark.parametrize("path", DOMAIN_AGENTS, ids=_rel)
+def test_stage_gating_ppa_synced_to_domain_orchestrators(path):
+    """Every domain orchestrator must carry the synced multi-metric PPA progress rules
+    in its Stage Gating and Escalation section."""
+    flat = _flat(_read(path))
+    for needle in (
+        "`tools/ppa_score.py --compare-prev`",
+        "`verified: false`",
+        "feasible → infeasible",
+        '"improved"',
+        '"pareto_tradeoff"',
+        '"regressed"',
+        '"no_progress"',
+        '"infeasible"',
+    ):
+        assert needle in flat, f"{_rel(path)}: Stage Gating item 7 missing {needle!r}"
+
+
+ARCH_SKILL = REPO_ROOT / "plugins" / "architecture" / "skills" / "architecture" / "SKILL.md"
+_SHARED_BLOCK_RE = re.compile(
+    r"<!-- BEGIN SHARED:[^>]+-->.*?<!-- END SHARED:[^>]+-->", re.DOTALL
+)
+
+
+def _without_shared(text: str) -> str:
+    return _SHARED_BLOCK_RE.sub("", text)
+
+
+def test_ppa_objective_primary_domains_architecture():
+    """Architecture orchestrator and skill must optionally extract constraints.objective
+    (never triggering constraint_gap), score candidates via ppa_score.py --domain architecture,
+    record optional ppa_score/pareto_optimal/fidelity, warn about uncalibrated 20-43% proxy
+    error / ranking inversion (authoritative: false), and include optional objective in the
+    Design State template."""
+    agent_raw = _read(ARCH_AGENT)
+    agent_own = _flat(_without_shared(agent_raw))
+    skill = _flat(_read(ARCH_SKILL))
+
+    for label, text in (("architecture-orchestrator.md", agent_own), ("architecture/SKILL.md", skill)):
+        assert "constraints.objective" in text, f"{label}: missing constraints.objective"
+        assert "constraint_gap" in text and "never" in text.lower(), (
+            f"{label}: must explicitly state constraints.objective never triggers constraint_gap"
+        )
+        assert "ppa_score.py" in text and "--domain architecture" in text, (
+            f"{label}: missing ppa_score.py --domain architecture"
+        )
+        for field in ("ppa_score", "pareto_optimal", "fidelity"):
+            assert field in text, f"{label}: missing candidate field {field!r}"
+        assert "authoritative: false" in text or '"authoritative": false' in text, (
+            f"{label}: missing indicative/uncalibrated authoritative: false warning"
+        )
+        assert "20–43%" in text or "20-43%" in text, (
+            f"{label}: missing 20-43% uncalibrated proxy error warning"
+        )
+
+    # Verify Design State merge template in architecture-orchestrator.md stays valid JSON
+    # and carries optional objective + candidate scoring fields.
+    after_merge = agent_raw.split("Domain fields to merge:", 1)[1]
+    merge_json = json.loads(JSON_FENCE.findall(after_merge)[0])
+    assert merge_json["constraints"]["objective"] == {"mode": "satisfice"}, (
+        "architecture-orchestrator Design State template must show optional constraints.objective"
+    )
+    cand = merge_json["architecture"]["candidates"][0]
+    for field in ("ppa_score", "pareto_optimal", "fidelity"):
+        assert field in cand, f"architecture-orchestrator candidate template missing {field!r}"
+
+
+def test_ppa_objective_primary_domains_synthesis():
+    """Synthesis orchestrator and skill must read optional constraints.objective at
+    constraint_setup, evaluate compile iterations with ppa_score.py --compare-prev
+    at floorplan_proxy fidelity, warn about post-synth power optimism and post-route
+    area inflation, and verify textbook knobs by measurement."""
+    agent_own = _flat(_without_shared(_read(SYNTH_AGENT)))
+    skill = _flat(_read(SYNTH_SKILL))
+
+    for label, text in (("synthesis-orchestrator.md", agent_own), ("logic-synthesis/SKILL.md", skill)):
+        assert "constraints.objective" in text, f"{label}: missing constraints.objective"
+        assert "constraint_gap" in text, f"{label}: must clarify constraints.objective is optional (no constraint_gap)"
+        assert "ppa_score.py" in text and "--compare-prev" in text, (
+            f"{label}: missing ppa_score.py --compare-prev"
+        )
+        assert "floorplan_proxy" in text, f"{label}: missing floorplan_proxy fidelity reference"
+        assert ("35%" in text and "43%" in text) or "optimistic" in text, (
+            f"{label}: missing post-synth power underestimate caution"
+        )
+        assert "inflation" in text or "upsizing" in text, (
+            f"{label}: missing post-route timing-repair area inflation caution"
+        )
+        assert "ABC_AREA=1" in text and "measurement" in text, (
+            f"{label}: missing guidance to verify textbook knobs (ABC_AREA=1) by measurement"
+        )
+
+
+def test_ppa_objective_primary_domains_pd():
+    """PD orchestrator and skill must read optional constraints.objective at floorplan,
+    codify two-fidelity screening at post-CTS (4_1_cts.json / cts_proxy) before promoting
+    feasible Pareto winners to full detailed route (signoff), consume power_mw and
+    hold_wns_ns from wrap-openroad.sh, and score optimization retries via ppa_score.py."""
+    agent_own = _flat(_without_shared(_read(PD_AGENT)))
+    skill = _flat(_read(PD_SKILL))
+
+    for label, text in (("physical-design-orchestrator.md", agent_own), ("physical-design/SKILL.md", skill)):
+        assert "constraints.objective" in text, f"{label}: missing constraints.objective"
+        assert "4_1_cts.json" in text and "cts_proxy" in text, (
+            f"{label}: missing post-CTS screening (4_1_cts.json / cts_proxy)"
+        )
+        assert "Pareto" in text and "signoff" in text, (
+            f"{label}: missing two-fidelity promotion of feasible Pareto winners to signoff"
+        )
+        assert "wrap-openroad.sh" in text, f"{label}: missing wrap-openroad.sh reference"
+        assert "power_mw" in text and "hold_wns_ns" in text, (
+            f"{label}: missing wrap-openroad.sh power_mw / hold_wns_ns telemetry fields"
+        )
+        assert "ppa_score.py" in text and "--compare-prev" in text, (
+            f"{label}: missing ppa_score.py --compare-prev for optimization iterations"
+        )
+
+
+HLS_AGENT = REPO_ROOT / "plugins" / "hls" / "agents" / "hls-orchestrator.md"
+HLS_SKILL = REPO_ROOT / "plugins" / "hls" / "skills" / "hls" / "SKILL.md"
+MEMORY_IP_SKILL = (
+    REPO_ROOT / "plugins" / "memory-ip" / "skills" / "memory-ip-design" / "SKILL.md"
+)
+NON_PPA_DOMAINS = ("verification", "formal", "dft", "soc", "compiler", "firmware")
+
+
+def test_ppa_objective_supporting_or_untouched_sta():
+    """STA orchestrator and skill must read optional constraints.objective for ECO
+    tie-breaking under hard setup/hold/DRV gates and consume wrap-opensta.sh
+    power_mw and hold_wns_ns summary fields."""
+    agent_own = _flat(_without_shared(_read(STA_AGENT)))
+    skill = _flat(_read(STA_SKILL))
+
+    for label, text in (("sta-orchestrator.md", agent_own), ("sta/SKILL.md", skill)):
+        assert "constraints.objective" in text, f"{label}: missing constraints.objective"
+        assert "constraint_gap" in text, (
+            f"{label}: must clarify constraints.objective is optional (no constraint_gap)"
+        )
+        assert "ECO" in text and "low_power" in text and "low_area" in text, (
+            f"{label}: missing ECO tie-breaking guidance for low_power / low_area"
+        )
+        assert "DRV" in text and "hold" in text.lower(), (
+            f"{label}: must hold setup/hold WNS/TNS and DRV as hard feasibility gates"
+        )
+        assert "wrap-opensta.sh" in text, f"{label}: missing wrap-opensta.sh reference"
+        assert "power_mw" in text and "hold_wns_ns" in text, (
+            f"{label}: missing wrap-opensta.sh power_mw / hold_wns_ns summary fields"
+        )
+
+
+def test_ppa_objective_supporting_or_untouched_hls():
+    """HLS orchestrator and skill must read optional constraints.objective at
+    algorithm_analysis and track (latency_cycles, ii_cycles, area/dsp_count) via
+    ppa_score.py --domain hls under hard cosim_match and latch_count gates."""
+    agent_own = _flat(_without_shared(_read(HLS_AGENT)))
+    skill = _flat(_read(HLS_SKILL))
+
+    for label, text in (("hls-orchestrator.md", agent_own), ("hls/SKILL.md", skill)):
+        assert "constraints.objective" in text, f"{label}: missing constraints.objective"
+        assert "constraint_gap" in text, (
+            f"{label}: must clarify constraints.objective is optional (no constraint_gap)"
+        )
+        assert "ppa_score.py" in text and "--domain hls" in text, (
+            f"{label}: missing ppa_score.py --domain hls invocation"
+        )
+        assert "--design-state design_state.json" in text and "--json" in text, (
+            f"{label}: ppa_score.py command must be runnable verbatim with --design-state design_state.json and --json"
+        )
+        assert "cosim_match" in text and "latch_count" in text, (
+            f"{label}: missing hard cosim_match / latch_count gates"
+        )
+        assert "latency_cycles" in text and "ii_cycles" in text and "dsp_count" in text, (
+            f"{label}: missing (latency_cycles, ii_cycles, area/dsp_count) tracking"
+        )
+
+
+def test_ppa_objective_supporting_or_untouched_light_domains():
+    """rtl-design, fpga, and memory-ip skills must reference constraints.objective
+    as optional read-only context/tie-breaker without adding mandatory gates."""
+    rtl = _flat(_read(RTL_SKILL))
+    assert "constraints.objective" in rtl and "constraints.objective.profile" in rtl, (
+        "rtl-design/SKILL.md: missing constraints.objective.profile read-only context"
+    )
+    assert "read-only" in rtl.lower() and "constraint_gap" in rtl, (
+        "rtl-design/SKILL.md: must mark constraints.objective as optional read-only (no constraint_gap)"
+    )
+    assert "datapath" in rtl.lower() and "pipelining" in rtl.lower(), (
+        "rtl-design/SKILL.md: missing datapath/pipelining style context"
+    )
+
+    fpga = _flat(_read(FPGA_SKILL))
+    assert "constraints.objective" in fpga, "fpga-emulation/SKILL.md: missing constraints.objective"
+    assert "read-only" in fpga.lower() and "tie-breaker" in fpga.lower() and "constraint_gap" in fpga, (
+        "fpga-emulation/SKILL.md: must mark constraints.objective as optional read-only tie-breaker"
+    )
+    assert "Fmax" in fpga and "LUT" in fpga and "BRAM" in fpga and "DSP" in fpga, (
+        "fpga-emulation/SKILL.md: missing Fmax vs LUT/BRAM/DSP tie-breaker context"
+    )
+
+    mem = _flat(_read(MEMORY_IP_SKILL))
+    assert "constraints.objective" in mem, "memory-ip-design/SKILL.md: missing constraints.objective"
+    assert "read-only" in mem.lower() and "tie-breaker" in mem.lower() and "constraint_gap" in mem, (
+        "memory-ip-design/SKILL.md: must mark constraints.objective as optional read-only tie-breaker"
+    )
+    for term in ("area", "access", "power", "yield", "Vmin", "ECC"):
+        assert term.lower() in mem.lower(), (
+            f"memory-ip-design/SKILL.md: missing {term!r} tie-breaker/hard-gate context"
+        )
+
+
+@pytest.mark.parametrize("domain", NON_PPA_DOMAINS)
+def test_ppa_objective_supporting_or_untouched_non_ppa_skills(domain):
+    """Negative boundary: non-PPA plugins must remain strictly untouched — none of
+    their SKILL.md files may mention ppa_score.py or constraints.objective."""
+    skills = sorted((REPO_ROOT / "plugins" / domain / "skills").glob("*/SKILL.md"))
+    assert skills, f"no SKILL.md found for non-PPA domain {domain!r}"
+    for path in skills:
+        text = _read(path)
+        assert "ppa_score.py" not in text, (
+            f"{_rel(path)}: non-PPA skill unexpectedly mentions ppa_score.py"
+        )
+        assert "constraints.objective" not in text, (
+            f"{_rel(path)}: non-PPA skill unexpectedly mentions constraints.objective"
+        )
+

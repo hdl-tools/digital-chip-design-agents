@@ -890,3 +890,220 @@ def test_pd_wrappers_answer_the_smoke_test_without_starting_the_tool(tmp_path, n
     assert out["verified"] is False
     assert "not started" in out["warnings"][0]
     assert not (tmp_path / "fake.argv").exists()
+
+
+# --- wrap-openroad.sh & wrap-opensta.sh: power, hold WNS, stdcell area -------
+
+OPENROAD_FULL_POWER_TABLE = (
+    "Group                  Internal  Switching    Leakage      Total\n"
+    "                          Power      Power      Power      Power (Watts)\n"
+    "----------------------------------------------------------------\n"
+    "Sequential             1.02e-03   0.00e+00   5.86e-09   1.02e-03  58.3%\n"
+    "Combinational          0.00e+00   7.32e-04   0.00e+00   7.32e-04  41.7%\n"
+    "Clock                  2.50e-04   1.50e-04   1.00e-09   4.00e-04  22.9%\n"
+    "Macro                  0.00e+00   0.00e+00   0.00e+00   0.00e+00   0.0%\n"
+    "----------------------------------------------------------------\n"
+    "Total                  1.02e-03   7.32e-04   5.86e-09   1.75e-03 100.0%\n"
+    "                          58.3%      41.7%       0.0%\n"
+)
+
+
+@pytest.mark.parametrize(
+    "hold_line",
+    ["hold wns 0.479\n", "worst slack min 0.479\n"],
+    ids=["hold_wns", "worst_slack_min"],
+)
+def test_openroad_parses_power_hold_and_area(tmp_path, hold_line):
+    log = (
+        "wns 0.574\n"
+        "tns 0.000\n"
+        + hold_line
+        + "Design area 12866 u^2 44% utilization.\n"
+        + OPENROAD_FULL_POWER_TABLE
+    )
+    rc, out = run_wrapper(tmp_path, "openroad", log)
+    assert rc == 0
+    assert out["status"] == "PASS"
+    assert out["verified"] is True
+    s = out["summary"]
+    assert s["wns_ns"] == pytest.approx(0.574)
+    assert s["tns_ns"] == pytest.approx(0.0)
+    assert s["hold_wns_ns"] == pytest.approx(0.479)
+    assert s["stdcell_area_um2"] == pytest.approx(12866.0)
+    assert s["power_mw"] == pytest.approx(1.75, rel=1e-3)
+    assert s["power_breakdown_mw"] == pytest.approx(
+        {"internal": 1.02, "switching": 0.732, "leakage": 5.86e-6}, rel=1e-3
+    )
+
+
+def test_openroad_power_hold_only_runs_are_verified_without_setup_wns_leak(tmp_path):
+    """Hold-only, power-only, and area-only runs are verified, and 'hold wns'
+    must not populate setup 'wns_ns'."""
+    for sub in ("hold", "power", "area"):
+        (tmp_path / sub).mkdir()
+
+    rc, out = run_wrapper(tmp_path / "hold", "openroad", "hold wns -0.025\n")
+    assert rc == 0
+    assert out["status"] == "PASS"
+    assert out["verified"] is True
+    assert out["summary"]["hold_wns_ns"] == pytest.approx(-0.025)
+    assert "wns_ns" not in out["summary"]
+
+    rc, out = run_wrapper(
+        tmp_path / "power",
+        "openroad",
+        "Total 1.02e-03 7.32e-04 5.86e-09 1.75e-03 100.0%\n",
+    )
+    assert rc == 0
+    assert out["status"] == "PASS"
+    assert out["verified"] is True
+    assert out["summary"]["power_mw"] == pytest.approx(1.75, rel=1e-3)
+
+    rc, out = run_wrapper(
+        tmp_path / "area",
+        "openroad",
+        "Design area 12866 u^2 44% utilization.\n",
+    )
+    assert rc == 0
+    assert out["status"] == "PASS"
+    assert out["verified"] is True
+    assert out["summary"]["stdcell_area_um2"] == pytest.approx(12866.0)
+
+
+@pytest.mark.parametrize(
+    ("log", "expected_mw", "expected_breakdown"),
+    [
+        pytest.param(
+            (
+                "Clock          9.99e-01 8.88e-01 7.77e-01 2.66e+00 99.0%\n"
+                "Sequential     1.02e-03 0.00e+00 5.86e-09 1.02e-03 58.3%\n"
+                "Total          1.02e-03 7.32e-04 5.86e-09 1.75e-03 100.0%\n"
+            ),
+            1.75,
+            {"internal": 1.02, "switching": 0.732, "leakage": 5.86e-6},
+            id="watts_default",
+        ),
+        pytest.param(
+            "Total  1.02e-03 W  7.32e-04 W  5.86e-09 W  1.75e-03 W  100.0%\n",
+            1.75,
+            {"internal": 1.02, "switching": 0.732, "leakage": 5.86e-6},
+            id="watts_suffix",
+        ),
+        pytest.param(
+            "Clock 9.00 mW 1.00 mW 0.50 mW 10.50 mW 50.0%\n"
+            "Total 1.02 mW 0.732 mW 5.86e-06 mW 1.75 mW 100.0%\n",
+            1.75,
+            {"internal": 1.02, "switching": 0.732, "leakage": 5.86e-6},
+            id="mw_suffix",
+        ),
+        pytest.param(
+            "Total 1020 uW 732 uW 0.00586 uW 1752 uW 100.0%\n",
+            1.752,
+            {"internal": 1.02, "switching": 0.732, "leakage": 5.86e-6},
+            id="uw_suffix",
+        ),
+        pytest.param(
+            "Total 1.02e+06 nW 7.32e+05 nW 5.86 nW 1.752e+06 nW 100.0%\n",
+            1.752,
+            {"internal": 1.02, "switching": 0.732, "leakage": 5.86e-6},
+            id="nw_suffix",
+        ),
+        pytest.param(
+            (
+                "Group         Internal Switching Leakage   Total\n"
+                "                 Power     Power   Power   Power (uW)\n"
+                "Clock          900.0    100.0     1.0      1001.0  50.0%\n"
+                "Total         1020.0    732.0     0.00586  1752.0 100.0%\n"
+            ),
+            1.752,
+            {"internal": 1.02, "switching": 0.732, "leakage": 5.86e-6},
+            id="header_uw",
+        ),
+        pytest.param(
+            "Total 1.02 0.732 5.86e-06 1.75 mW 100.0%\n",
+            1.75,
+            {"internal": 1.02, "switching": 0.732, "leakage": 5.86e-6},
+            id="trailing_mw",
+        ),
+        pytest.param(
+            "Total 0.00e+00 0.00e+00 0.00e+00 0.00e+00 0.0%\n",
+            0.0,
+            {"internal": 0.0, "switching": 0.0, "leakage": 0.0},
+            id="all_zero",
+        ),
+        pytest.param(
+            "Total 0.00e+00 0.00e+00 0.00e+00 0.00e+00 nan%\n",
+            0.0,
+            {"internal": 0.0, "switching": 0.0, "leakage": 0.0},
+            id="all_zero_nan_pct",
+        ),
+    ],
+)
+def test_opensta_parses_power_units_and_handles_zero_or_na(
+    tmp_path, log, expected_mw, expected_breakdown
+):
+    rc, out = run_wrapper(tmp_path, "opensta", log)
+    assert rc == 0
+    assert out["status"] == "PASS"
+    assert out["verified"] is True
+    assert out["summary"]["power_mw"] == pytest.approx(expected_mw, rel=1e-3, abs=1e-9)
+    assert out["summary"]["power_breakdown_mw"] == pytest.approx(
+        expected_breakdown, rel=1e-3, abs=1e-9
+    )
+
+
+def test_opensta_power_units_na_and_subgroups_only(tmp_path):
+    """N/A cells must not crash, subgroup-only tables must never be mistaken
+    for Total, and hold WNS parses cleanly in wrap-opensta.sh."""
+    for sub in ("partial_na", "all_na", "subgroups", "hold"):
+        (tmp_path / sub).mkdir()
+
+    # Partial N/A in breakdown while Total column is valid
+    rc, out = run_wrapper(
+        tmp_path / "partial_na",
+        "opensta",
+        "Total 1.02e-03 N/A 5.86e-09 1.75e-03 100.0%\n",
+    )
+    assert rc == 0
+    assert out["status"] == "PASS"
+    assert out["verified"] is True
+    assert out["summary"]["power_mw"] == pytest.approx(1.75, rel=1e-3)
+    assert out["summary"]["power_breakdown_mw"]["internal"] == pytest.approx(1.02, rel=1e-3)
+    assert out["summary"]["power_breakdown_mw"]["switching"] is None
+    assert out["summary"]["power_breakdown_mw"]["leakage"] == pytest.approx(5.86e-6, rel=1e-3)
+
+    # All-N/A Total row without any other marker must stay unverified (and not crash)
+    rc, out = run_wrapper(
+        tmp_path / "all_na",
+        "opensta",
+        "Total N/A N/A N/A N/A N/A\n",
+    )
+    assert rc == 0
+    assert out["status"] == "WARN"
+    assert out["verified"] is False
+    assert "power_mw" not in out["summary"]
+
+    # Subgroup rows (Clock / Sequential / Combinational) without Total must not match
+    subgroups_only = (
+        "Sequential    1.02e-03 0.00e+00 5.86e-09 1.02e-03 58.3%\n"
+        "Combinational 0.00e+00 7.32e-04 0.00e+00 7.32e-04 41.7%\n"
+        "Clock         2.50e-04 1.50e-04 1.00e-09 4.00e-04 22.9%\n"
+    )
+    rc, out = run_wrapper(tmp_path / "subgroups", "opensta", subgroups_only)
+    assert rc == 0
+    assert out["status"] == "WARN"
+    assert out["verified"] is False
+    assert "power_mw" not in out["summary"]
+
+    # Hold WNS in wrap-opensta.sh (both forms)
+    rc, out = run_wrapper(
+        tmp_path / "hold",
+        "opensta",
+        "wns 0.250\ntns 0.000\nworst slack min 0.120\n",
+    )
+    assert rc == 0
+    assert out["status"] == "PASS"
+    assert out["verified"] is True
+    assert out["summary"]["wns_ns"] == pytest.approx(0.250)
+    assert out["summary"]["hold_wns_ns"] == pytest.approx(0.120)
+

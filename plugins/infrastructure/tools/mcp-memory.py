@@ -111,6 +111,11 @@ def _input_schema() -> dict:
                 "enum": ["auto", "keyword", "embedding"],
                 "default": "auto",
             },
+            "outcome_weight": {
+                "type": "boolean",
+                "default": True,
+                "description": "Weight scores by signoff outcome and QoR delta",
+            },
         },
         "required": ["domain", "query"],
     }
@@ -125,6 +130,14 @@ def _handle_call(arguments: dict, memory_root: str | None) -> dict:
     if not isinstance(query, str) or not query.strip():
         return {"error": "query must be a non-empty string"}
 
+    raw_outcome_weight = arguments.get("outcome_weight")
+    if raw_outcome_weight is None:
+        outcome_weight = True
+    elif isinstance(raw_outcome_weight, bool):
+        outcome_weight = raw_outcome_weight
+    else:
+        return {"error": "outcome_weight must be a boolean"}
+
     raw_filters = arguments.get("filters") or {}
     filters = {k: raw_filters[k] for k in ("design_name", "pdk", "tool_used")
                if isinstance(raw_filters, dict) and raw_filters.get(k)}
@@ -136,6 +149,7 @@ def _handle_call(arguments: dict, memory_root: str | None) -> dict:
         min_records_threshold=int(arguments.get("min_records_threshold", 50)),
         memory_root=memory_root,
         backend=arguments.get("backend", "auto"),
+        outcome_weight=outcome_weight,
     )
 
 

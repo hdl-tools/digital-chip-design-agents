@@ -134,7 +134,7 @@ Re-run the install command to pick up any future updates.
 ## Wrappers, MCP servers and analysis tools
 
 The EDA wrappers (`wrap-*.sh`), the MCP servers and their configs, and the analysis tools
-(`experience_search.py`, `qor_trends.py`) run outside a checkout too. Every installer run
+(`experience_search.py`, `qor_trends.py`, `ppa_score.py`) run outside a checkout too. Every installer run
 (Options A, B and D, whatever the target) ends with `memory_root.py --init`, which installs them
 as a **runtime tree**:
 
@@ -142,7 +142,7 @@ as a **runtime tree**:
 <data>/chip-design-agents/digital/runtime/
   plugins/infrastructure/tools/   wrappers and MCP server scripts
   plugins/infrastructure/mcp/     mcp-*.json, paths already pointing at this tree
-  tools/                          experience_search.py, qor_trends.py
+  tools/                          experience_search.py, qor_trends.py, ppa_score.py
 ```
 
 `<data>` is `$XDG_DATA_HOME` (default `~/.local/share`), or `%LOCALAPPDATA%` on Windows. For

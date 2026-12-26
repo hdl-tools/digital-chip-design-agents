@@ -263,3 +263,153 @@ def test_cli_reindex_runs(tmp_path):
     data = json.loads(res.stdout)
     # No embedding backend by default -> reindex is a documented no-op.
     assert data["reindexed"] is False
+
+
+# ---------------------------------------------------------------------------
+# Outcome-weighted ranking
+# ---------------------------------------------------------------------------
+
+def _outcome_pair_records():
+    """Two records with identical searchable text; failed record has newer timestamp."""
+    shared = {
+        "design_name": "demo_cpu",
+        "pdk": "sky130",
+        "tool_used": "yosys",
+        "issues_encountered": ["wns -0.35ns on critical path"],
+        "fixes_applied": ["upsized drivers to close wns on sky130"],
+        "notes": "sky130 timing closure",
+    }
+    return [
+        {
+            **shared,
+            "run_id": "run_signed_off",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "signoff_achieved": True,
+            "key_metrics": {"qor_delta": 0.2},
+        },
+        {
+            **shared,
+            "run_id": "run_failed",
+            "timestamp": "2026-01-02T00:00:00Z",
+            "signoff_achieved": False,
+            "key_metrics": {"qor_delta": -0.1},
+        },
+    ]
+
+
+def test_outcome_weight_boosts_signed_off_and_positive_qor_delta(
+    experience_search, tmp_path
+):
+    mem = tmp_path / "memory"
+    write_experiences(mem, "synthesis", _outcome_pair_records())
+
+    weighted = experience_search.query_experiences(
+        "synthesis", "wns sky130 drivers",
+        memory_root=mem, backend="keyword", outcome_weight=True,
+    )
+    assert len(weighted["results"]) == 2
+    first, second = weighted["results"]
+    assert first["run_id"] == "run_signed_off"
+    assert first["signoff_achieved"] is True
+    assert first["outcome_multiplier"] == 1.2
+    assert second["run_id"] == "run_failed"
+    assert second["signoff_achieved"] is False
+    assert second["outcome_multiplier"] == 0.585
+    assert first["score"] > second["score"]
+
+    unweighted = experience_search.query_experiences(
+        "synthesis", "wns sky130 drivers",
+        memory_root=mem, backend="keyword", outcome_weight=False,
+    )
+    assert len(unweighted["results"]) == 2
+    u_first, u_second = unweighted["results"]
+    assert u_first["score"] == u_second["score"]
+    assert u_first["outcome_multiplier"] == 1.0
+    assert u_second["outcome_multiplier"] == 1.0
+    # Tie breaks on newest timestamp when outcome weighting is disabled.
+    assert u_first["run_id"] == "run_failed"
+
+    # CLI --no-outcome-weight restores raw similarity tie with multiplier 1.0.
+    cli_res = _run(
+        "--domain", "synthesis", "--query", "wns sky130 drivers",
+        "--memory-root", str(mem), "--no-outcome-weight", "--json",
+    )
+    assert cli_res.returncode == 0, cli_res.stderr
+    cli_data = json.loads(cli_res.stdout)
+    assert len(cli_data["results"]) == 2
+    assert cli_data["results"][0]["score"] == cli_data["results"][1]["score"]
+    assert all(r["outcome_multiplier"] == 1.0 for r in cli_data["results"])
+    assert cli_data["results"][0]["run_id"] == "run_failed"
+
+
+def test_outcome_multiplier_handles_missing_and_malformed_fields(experience_search):
+    om = experience_search.outcome_multiplier
+    cases = [
+        {},
+        {"signoff_achieved": None},
+        {"signoff_achieved": "yes"},
+        {"signoff_achieved": 1},
+        {"key_metrics": None},
+        {"key_metrics": "malformed"},
+        {"key_metrics": {"qor_delta": None}},
+        {"key_metrics": {"qor_delta": "N/A"}},
+        {"key_metrics": {"qor_delta": True}},
+        {"key_metrics": {"qor_delta": False}},
+        {"key_metrics": {"qor_delta": float("nan")}},
+        {"key_metrics": {"qor_delta": float("inf")}},
+        {"key_metrics": {"qor_delta": float("-inf")}},
+        {"key_metrics": {"qor_delta": 0.0}},
+    ]
+    for rec in cases:
+        assert om(rec) == 1.0, f"expected 1.0 for {rec!r}, got {om(rec)!r}"
+
+    # Verify clamping boundaries and signoff_achieved=False without qor_delta.
+    assert om({"signoff_achieved": True, "key_metrics": {"qor_delta": 0.9}}) == 1.25
+    assert om({"signoff_achieved": True, "key_metrics": {"qor_delta": -0.9}}) == 0.75
+    assert om({"signoff_achieved": False}) == 0.65
+
+
+def test_negative_cosine_similarity_preserves_outcome_ordering(
+    experience_search, tmp_path, monkeypatch
+):
+    """When an embedding backend yields negative cosine similarity, outcome weighting
+    must divide negative scores by mult so signed-off records still rank above failed ones."""
+    mem = tmp_path / "memory"
+    write_experiences(mem, "synthesis", _outcome_pair_records())
+
+    class NegCosineStub(experience_search.EmbeddingBackend):
+        name = "embedding"
+        model = "neg-stub-v1"
+        dim = 2
+
+        def embed(self, texts):
+            # Query gets [1, 0]; all candidate records get [-0.5, sqrt(3)/2] -> cos = -0.5.
+            vecs = []
+            for t in texts:
+                if t == "negative cosine probe":
+                    vecs.append([1.0, 0.0])
+                else:
+                    vecs.append([-0.5, 0.8660254037844386])
+            return vecs
+
+    monkeypatch.setattr(experience_search, "get_embedding_backend", lambda: NegCosineStub())
+
+    out = experience_search.query_experiences(
+        "synthesis",
+        "negative cosine probe",
+        memory_root=mem,
+        backend="embedding",
+        min_records_threshold=1,
+        outcome_weight=True,
+    )
+    assert out["backend"] == "embedding"
+    assert len(out["results"]) == 2
+    first, second = out["results"]
+    assert first["run_id"] == "run_signed_off"
+    assert second["run_id"] == "run_failed"
+    assert first["score"] < 0 and second["score"] < 0
+    assert first["score"] > second["score"]
+    # -0.5 / 1.2 = -0.4167 vs -0.5 / 0.585 = -0.8547
+    assert first["score"] == round(-0.5 / 1.2, 4)
+    assert second["score"] == round(-0.5 / 0.585, 4)
+

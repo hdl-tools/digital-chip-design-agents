@@ -73,7 +73,13 @@
         "then": { "required": ["refinement_id"] }
       }
     },
-    "constraints": { "type": "object", "additionalProperties": true },
+    "constraints": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "objective": { "$ref": "#/$defs/constraintsObjective" }
+      }
+    },
     "refinement_replay": {
       "oneOf": [
         { "type": "null" },
@@ -110,6 +116,36 @@
     }
   },
   "$defs": {
+    "fidelityLevel": {
+      "enum": ["analytical_est", "mcpat_est", "floorplan_proxy", "cts_proxy", "signoff"]
+    },
+    "constraintsObjective": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "mode": { "enum": ["satisfice", "pareto", "weighted"] },
+        "profile": { "enum": ["balanced", "low_power", "high_perf", "low_area", "custom"] },
+        "weights": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["perf", "power", "area"],
+          "properties": {
+            "perf": { "type": "number", "minimum": 0 },
+            "power": { "type": "number", "minimum": 0 },
+            "area": { "type": "number", "minimum": 0 }
+          },
+          "anyOf": [
+            { "properties": { "perf": { "exclusiveMinimum": 0 } } },
+            { "properties": { "power": { "exclusiveMinimum": 0 } } },
+            { "properties": { "area": { "exclusiveMinimum": 0 } } }
+          ]
+        },
+        "min_fidelity": { "$ref": "#/$defs/fidelityLevel" }
+      },
+      "comment": "Optional PPA optimization objective under constraints.objective. Defaults when absent: mode='satisfice', profile='balanced', min_fidelity='cts_proxy'. When profile='custom', weights is required with non-negative perf/power/area and at least one strictly positive weight.",
+      "if": { "required": ["profile"], "properties": { "profile": { "const": "custom" } } },
+      "then": { "required": ["weights"] }
+    },
     "replayDomain": { "enum": ["rtl-design", "verification", "formal", "synthesis", "dft", "sta", "pd"] },
     "refinementReplay": {
       "type": "object",
@@ -205,7 +241,10 @@
         "assumptions": { "type": "array", "items": { "type": "string" } },
         "status": { "enum": ["selected", "rejected", "infeasible"] },
         "rejection_reason": { "type": ["string", "null"] },
-        "evaluated_in_run": { "type": ["string", "null"] }
+        "evaluated_in_run": { "type": ["string", "null"] },
+        "ppa_score": { "type": ["number", "null"] },
+        "pareto_optimal": { "type": ["boolean", "null"] },
+        "fidelity": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/fidelityLevel" }] }
       }
     },
     "archRefinementRequest": {

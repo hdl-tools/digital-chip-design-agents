@@ -586,7 +586,7 @@ fi  # end Codex block
 # the resolver at <data>/chip-design-agents/digital/bin/memory_root.py, where the
 # agents of every IDE look for it when no checkout or plugin cache holds it. It also
 # installs the runtime tree (<data>/chip-design-agents/digital/runtime: wrappers, MCP
-# servers and configs, experience_search.py, qor_trends.py) the same way.
+# servers and configs, experience_search.py, qor_trends.py, ppa_score.py) the same way.
 echo ""
 echo "Seeding central memory root and installing the resolver and runtime tools..."
 python3 "$REPO_DIR/plugins/infrastructure/skills/memory-keeper/memory_root.py" --init || \

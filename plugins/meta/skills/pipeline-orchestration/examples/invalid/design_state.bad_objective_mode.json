@@ -1,0 +1,15 @@
+{
+  "_comment": "NEGATIVE fixture — intentionally invalid. The schema MUST reject it: constraints.objective.mode 'maximize' is not in the allowed enum (satisfice, pareto, weighted).",
+  "format_version": "1.5",
+  "design_name": "invalid_objective_mode",
+  "constraints": {
+    "clock": { "clk_mhz": 500 },
+    "area": { "area_um2": 2000000 },
+    "power": { "power_mw": 100 },
+    "objective": {
+      "mode": "maximize",
+      "profile": "balanced",
+      "min_fidelity": "cts_proxy"
+    }
+  }
+}

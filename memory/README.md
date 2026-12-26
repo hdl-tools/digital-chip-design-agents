@@ -109,21 +109,31 @@ sign-off stage passes all criteria; escalated, abandoned, and partial runs stay 
 
 | Domain       | key_metrics fields                                                    |
 |--------------|-----------------------------------------------------------------------|
-| architecture | `selected_arch`, `estimated_mhz`, `estimated_area_um2`, `candidates_evaluated`, `winning_candidate_profile`, `refinement_of` |
+| architecture | `selected_arch`, `estimated_mhz`, `estimated_area_um2`, `candidates_evaluated`, `winning_candidate_profile`, `refinement_of`, `ppa_score`, `edap_pj_ns_mm2` |
 | compiler     | `isa_tests_passed`, `abi_compliant`, `regression_pass_rate`          |
 | dft          | `scan_coverage_pct`, `atpg_fault_coverage_pct`                       |
 | firmware     | `build_pass`, `flash_size_kb`, `bsp_tests_passed`                    |
 | formal       | `proved`, `failed`, `unknown`                                         |
 | fpga         | `lut_count`, `fmax_mhz`, `timing_met`                                |
-| hls          | `latency_cycles`, `dsp_count`, `ii_achieved`                         |
+| hls          | `latency_cycles`, `dsp_count`, `ii_achieved`, `ppa_score`, `edap_pj_ns_mm2` |
 | infrastructure | `tools_detected`, `tools_missing`, `wrappers_deployed`, `mcp_servers_configured`, `module_system`, `tool_versions` |
 | memory-ip    | `memory_instances`, `total_memory_area_um2`, `worst_access_time_ns`, `view_qa_errors`, `projected_repair_yield_pct` |
-| pd           | `wns_ns`, `hold_wns_ns`, `tns_ns`, `drc_violations`, `lvs_errors`, `gds_area_um2`, `power_mw`, `util_pct`, `wirelength_um`, `runtime_s`, `peak_rss_gb` |
+| pd           | `wns_ns`, `hold_wns_ns`, `tns_ns`, `drc_violations`, `lvs_errors`, `gds_area_um2`, `power_mw`, `util_pct`, `wirelength_um`, `runtime_s`, `peak_rss_gb`, `ppa_score`, `edap_pj_ns_mm2` |
 | rtl-design   | `lint_errors`, `cdc_violations`, `synth_check_pass`                  |
 | soc          | `ip_blocks_integrated`, `simulation_pass`, `memory_map_conflicts`    |
-| sta          | `setup_wns_ns`, `hold_wns_ns`, `tns_ns`, `failing_paths`, `power_mw`, `runtime_s`, `peak_rss_gb` |
-| synthesis    | `wns_ns`, `tns_ns`, `cells`, `area_um2`, `lec_unmatched`, `lec_non_equivalent`, `lec_aborted`, `power_mw`, `runtime_s`, `peak_rss_gb` |
+| sta          | `setup_wns_ns`, `hold_wns_ns`, `tns_ns`, `failing_paths`, `power_mw`, `runtime_s`, `peak_rss_gb`, `ppa_score`, `edap_pj_ns_mm2` |
+| synthesis    | `wns_ns`, `tns_ns`, `cells`, `area_um2`, `lec_unmatched`, `lec_non_equivalent`, `lec_aborted`, `power_mw`, `runtime_s`, `peak_rss_gb`, `ppa_score`, `edap_pj_ns_mm2` |
 | verification | `functional_coverage_pct`, `regression_failures`, `assertions_triggered` |
+
+### Optional PPA Outcome & Calibration Fields (`key_metrics`)
+
+Any PPA domain (`architecture`, `synthesis`, `pd`, `sta`, `hls` — or other domains when applicable) may also record the following **strictly optional** fields inside `key_metrics`. Legacy records that omit them remain fully compatible with `distill.py` and `tools/qor_trends.py`:
+
+- `ppa_score` (`float`, optional): composite feasibility-first PPA score computed by `tools/ppa_score.py` (higher is better). Tracked in `distill.py` `metric_ranges` for `architecture`, `synthesis`, `pd`, `sta`, and `hls`.
+- `edap_pj_ns_mm2` (`float`, optional): Energy-Delay-Area Product in pJ·ns·mm² (lower is better). Tracked in `distill.py` `metric_ranges` for `architecture`, `synthesis`, `pd`, `sta`, and `hls`.
+- `qor_delta` (`float`, optional): signed QoR improvement relative to the baseline or previous run (positive = improvement). `distill.py` summarizes finite numeric values across records in `outcome_stats` (`signoff_rate`, `median_qor_delta`, `qor_delta_count`), ignoring booleans, strings, `null`, `NaN`, and `Inf`.
+- `fidelity` (`string`, optional): evaluation fidelity tag matching `design_state.json` (`"analytical_est"` | `"mcpat_est"` | `"floorplan_proxy"` | `"cts_proxy"` | `"signoff"`).
+- `proxy_error_pct` (`object`, optional): map from metric name (e.g. `"area"`, `"power"`, `"wns_ns"`) to signed percentage error of an earlier proxy estimate against a higher-fidelity or sign-off measurement (e.g. `{"area": -8.0, "power": -35.0}` where negative values mean the proxy underestimated). `distill.py` aggregates finite numeric values per key into `calibration_summary` (`min`, `max`, `median`, `latest`, `count`), ignoring non-numeric, boolean, `NaN`, and `Inf` entries.
 
 ## Directory Layout
 

@@ -1,0 +1,15 @@
+{
+  "_comment": "NEGATIVE fixture — intentionally invalid. The schema MUST reject it: constraints.objective.min_fidelity 'post_route' is not in $defs.fidelityLevel.",
+  "format_version": "1.5",
+  "design_name": "invalid_fidelity",
+  "constraints": {
+    "clock": { "clk_mhz": 500 },
+    "area": { "area_um2": 2000000 },
+    "power": { "power_mw": 100 },
+    "objective": {
+      "mode": "weighted",
+      "profile": "low_power",
+      "min_fidelity": "post_route"
+    }
+  }
+}

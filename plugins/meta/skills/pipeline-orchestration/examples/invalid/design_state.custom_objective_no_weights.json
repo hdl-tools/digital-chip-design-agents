@@ -1,0 +1,14 @@
+{
+  "_comment": "NEGATIVE fixture — intentionally invalid. The schema MUST reject it: constraints.objective with profile 'custom' requires 'weights'.",
+  "format_version": "1.5",
+  "design_name": "invalid_custom_objective_no_weights",
+  "constraints": {
+    "clock": { "clk_mhz": 500 },
+    "area": { "area_um2": 2000000 },
+    "power": { "power_mw": 100 },
+    "objective": {
+      "mode": "weighted",
+      "profile": "custom"
+    }
+  }
+}

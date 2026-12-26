@@ -152,6 +152,7 @@ for STA, behavioural models for verification.
 5. Prefer fewer, larger instances to amortise periphery (decoders, sense amps, control) overhead — bounded by `constraints.memory_ip.max_aspect_ratio` (default 4.0), beyond which placement and routing become impractical
 6. Verify the bitcell type against the Vmin requirement: 6T is denser, 8T gives better read stability and lower Vmin for low-voltage or dual-rail operation
 7. Record why each rejected candidate lost — this is the single most reusable artefact for later re-spins and belongs in `knowledge.md`
+8. Optional read-only PPA tie-breaker: read `design_state.constraints.objective` (when present; defaults to `mode: "satisfice"` and never triggers `constraint_gap`) as a tie-breaker on area vs. access time and power when multiple candidates pass the hard slow-corner timing, yield (`repair_yield_pct_min`), Vmin (`vmin_margin_mv`), and ECC gates
 
 ### QoR Metrics to Evaluate
 - Access-time margin at slow corner (ns) per instance — must be > 0
@@ -303,6 +304,7 @@ See `plugins/meta/skills/pipeline-orchestration/SKILL.md` §Constraints Schema f
 - `constraints.memory_ip.retention_required` (default: true) — the **default** applied only to instances with no explicit per-instance retention requirement; an explicit per-instance value always wins in both directions. When the constraint is absent the default is assumed and must be stated in the stage `reason`
 - `constraints.pvt_corners` — corner list that `view_generation` must fully characterise. **Not defaultable:** if absent, or if no entry has non-null `voltage_v` and `temp_c`, escalate as a `constraint_gap` at `view_generation` entry rather than characterising at typical only
 - `constraints.dft.mbist_coverage_pct` — **owned by `chip-design-dft`**; read only, never redefined here
+- `constraints.objective` (default: `mode: "satisfice"`, `profile: "balanced"`) — optional read-only tie-breaker on area vs. access time/power under hard yield/Vmin/ECC gates; never triggers `constraint_gap` when absent
 
 ---
 

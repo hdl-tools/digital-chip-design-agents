@@ -1,0 +1,44 @@
+{
+  "_comment": "Valid design_state.json using constraints.objective (weighted low_power with cts_proxy minimum fidelity) and optional architecture.candidates[] PPA scoring fields.",
+  "format_version": "1.5",
+  "design_name": "example_dsp_core",
+  "created_at": "2026-05-01T09:00:00Z",
+  "updated_at": "2026-05-02T10:00:00Z",
+  "constraints": {
+    "clock": { "clk_mhz": 500, "clk_uncertainty_ps": 50 },
+    "timing": { "wns_ns_target": 0, "tns_ns_target": 0 },
+    "area": { "area_um2": 2000000, "utilization_pct_target": 75, "utilization_pct_max": 85 },
+    "power": { "power_mw": 100 },
+    "objective": {
+      "mode": "weighted",
+      "profile": "low_power",
+      "min_fidelity": "cts_proxy"
+    }
+  },
+  "architecture": {
+    "selected_candidate": "pipelined_mac_array",
+    "candidates": [
+      {
+        "name": "pipelined_mac_array",
+        "profile": "balanced",
+        "freq_mhz": 520,
+        "area_um2": 1800000,
+        "power_mw": 72,
+        "risk": "medium",
+        "assumptions": ["4-lane array", "4-stage pipeline"],
+        "status": "selected",
+        "rejection_reason": null,
+        "evaluated_in_run": "architecture_20260501_090000123_a1b2c3",
+        "ppa_score": 0.5201,
+        "pareto_optimal": true,
+        "fidelity": "cts_proxy"
+      }
+    ],
+    "microarch_doc": "docs/dsp_core_microarch.md",
+    "signoff": true,
+    "refinement_needed": false,
+    "refinement_request": null,
+    "refinement_history": []
+  },
+  "history": []
+}
