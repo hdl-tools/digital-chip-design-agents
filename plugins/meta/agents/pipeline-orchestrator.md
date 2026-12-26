@@ -130,35 +130,43 @@ with a warning rather than dispatching a duplicate.
 For each open `fix_request` (process one at a time, earliest `created_at` first; if equal, use array order):
 1. Increment `cross_domain_iteration_count` in `design_state.json` (atomic RMW).
 2. Check the cap: if `cross_domain_iteration_count >= max_cross_domain_iterations` (from `pipeline_config.max_cross_domain_iterations`, default 3), proceed directly to `signoff_or_escalate` (escalation branch).
-2a. Divergence check: if the incoming open `fix_request` has the same `suspected_rtl.module` AND `summary` (or the same `property_or_assertion` for `failure_class=formal_cex`) as any entry with `status=fixed` **and `session_id` equal to the current `pipeline_session_id`** in `fix_requests[]`, the prior fix did not hold within this session. Do not dispatch RTL and do not write `design_state.json` here: proceed directly to `signoff_or_escalate` (escalation branch) with `reason="divergence detected — same failure recurred after prior fix"` and `fix_request_id=<id>`. That branch makes the one write — `pending_approval` with `type: "escalation"` and the single `decision=escalate` history entry (`failure_class: "functional"`).
-3. Spawn the RTL orchestrator via the Agent tool with `subagent_type: chip-design-rtl:rtl-design-orchestrator`.
-   Pass the `fix_request.id` in the prompt so the child locates its work item.
-4. The RTL orchestrator runs to completion (synchronous — block until done).
+2a. Divergence check: determine the effective servicer `target = fix_request.route_to` (default `"rtl-design"` when absent). If the incoming open `fix_request` has the same `suspected_rtl.module` AND `summary` (or the same `property_or_assertion` for `failure_class=formal_cex`, or for non-RTL servicers the same `(route_to, summary)`) as any entry with `status=fixed` **and `session_id` equal to the current `pipeline_session_id`** in `fix_requests[]`, the prior fix did not hold within this session. Do not dispatch the servicer (RTL/synthesis/PD) and do not write `design_state.json` here: proceed directly to `signoff_or_escalate` (escalation branch) with `reason="divergence detected — same failure recurred after prior fix"` and `fix_request_id=<id>`. That branch makes the one write — `pending_approval` with `type: "escalation"` and the single `decision=escalate` history entry (`failure_class: "functional"` for RTL or the request's `failure_class` for non-RTL).
+3. Resolve the servicer orchestrator from `fix_request.route_to` (default `"rtl-design"` when absent):
+   - `rtl-design` (or absent) → `subagent_type: chip-design-rtl:rtl-design-orchestrator`
+   - `synthesis`              → `subagent_type: chip-design-synthesis:synthesis-orchestrator`
+   - `pd`                     → `subagent_type: chip-design-pd:physical-design-orchestrator`
+   Spawn the resolved servicer orchestrator via the Agent tool and pass `fix_request.id` in the prompt so the child locates its work item.
+4. The servicer orchestrator runs to completion (synchronous — block until done).
 
 ### await_completion
-Read `design_state.json`. Verify the `fix_request` entry now has `status=fixed` and
-`rtl_response` populated. If `status` is still `claimed` (RTL terminated early without
-closing), mark the entry `status=abandoned` and proceed to escalation.
+Read `design_state.json`. Verify the `fix_request` entry now has `status=fixed` and its
+response object populated: `rtl_response` when `route_to` is absent or `"rtl-design"`, or
+`servicer_response` when `route_to` is `"synthesis"` or `"pd"`. If `status` is still
+`claimed` (the servicer terminated early without closing), mark the entry `status=abandoned`
+and proceed to escalation.
 
-The RTL orchestrator sets `status=fixed` only after the fix passes its own `lint_check`, and
-records the post-fix lint result in `rtl_response.diff_summary`. A fix it could not make
-lint-clean, or one its lint gate reverted for regression or intent drift, arrives here still
-`claimed` and takes the abandoned branch above — do not re-dispatch it. If `status=fixed` but
-`rtl_response.diff_summary` carries no lint result, the fix is unverified: say so in the
+For `rtl-design`, the RTL orchestrator sets `status=fixed` only after the fix passes its own
+`lint_check`, and records the post-fix lint result in `rtl_response.diff_summary`. A fix it
+could not make lint-clean, or one its lint gate reverted for regression or intent drift,
+arrives here still `claimed` and takes the abandoned branch above — do not re-dispatch it. If
+`status=fixed` but `rtl_response.diff_summary` carries no lint result (or a non-RTL
+`servicer_response.diff_summary` carries no gate result), the fix is unverified: say so in the
 `history[]` `reason` and still run `re_verify`, which is the check that decides.
 
 ### re_verify
 Spawn the originating orchestrator — determined by `fix_request.created_by`:
 - `verification-orchestrator` → `subagent_type: chip-design-verification:verification-orchestrator`
 - `formal-orchestrator`       → `subagent_type: chip-design-formal:formal-orchestrator`
+- `sta-orchestrator`          → `subagent_type: chip-design-sta:sta-orchestrator`
 
 Pass the `fix_request.id` in the prompt so the child knows which item to re-validate.
 Block until the child completes.
 
 ### check_iteration_cap
 Read `design_state.json`. Also read the re-verifier's terminal `history[]` entry (the most
-recent entry from `verification-orchestrator` or `formal-orchestrator`) to extract its
-standardized fields (`confidence`, `failure_class`, `retry_strategy`, `suggested_next_step`).
+recent entry from `verification-orchestrator`, `formal-orchestrator`, or `sta-orchestrator`)
+to extract its standardized fields (`confidence`, `failure_class`, `retry_strategy`,
+`suggested_next_step`).
 Apply the decision table in the pipeline-orchestration skill (Programmatic branching section);
 `retry_strategy` (mapped from `failure_class`) is the coarse pre-filter, then `confidence` and
 `suggested_next_step` refine the action.
@@ -166,18 +174,19 @@ Apply the decision table in the pipeline-orchestration skill (Programmatic branc
   unreliable.
 - If the re-verifier's `failure_class=resource_limit` OR `suggested_next_step=abandon`:
   escalate immediately.
-- If the terminal entry of the re-verifier, or of the RTL orchestrator before it, carries
-  `failure_class=input_setup`: escalate immediately. The tool ran on the wrong inputs
-  (filelist, include path, config, generated headers), so the design was never evaluated: do
-  not open a `fix_request`, do not re-dispatch either orchestrator, and carry the child's
-  `reason` — the input to repoint — into `pending_approval.reason`.
+- If the terminal entry of the re-verifier, or of the routed servicer (`rtl-design`,
+  `synthesis`, or `pd`) before it, carries `failure_class=input_setup`: escalate immediately.
+  The tool ran on the wrong inputs (filelist, include path, config, generated headers), so the
+  design was never evaluated: do not open a `fix_request`, do not re-dispatch either
+  orchestrator, and carry the child's `reason` — the input to repoint — into
+  `pending_approval.reason`.
 - If either of those terminal entries carries `failure_class=tool_missing`: escalate
   immediately, the same way. The tool never ran, so nothing was evaluated and no retry can
   change that: do not open a `fix_request`, do not re-dispatch, and carry the child's `reason`
   — the tool and how to provide it — into `pending_approval.reason`.
-- If `verification_status.signoff=true` (or `formal_signoff=true` for formal flows) AND no
-  new open `fix_requests[]` entry was written: loop converged → proceed to
-  `signoff_or_escalate` (success branch).
+- If `verification_status.signoff=true` (for verification flows), `formal_signoff=true` (for
+  formal flows), or `sta.signoff=true` (for STA flows) AND no new open `fix_requests[]` entry
+  was written: loop converged → proceed to `signoff_or_escalate` (success branch).
 - If a new `fix_request` was opened by the re-verification run: loop back to
   `dispatch_to_producer` with the new entry.
 
@@ -402,10 +411,10 @@ replayed domains with their sign-off results and the before/after measurement, a
 2. Reset `cross_domain_iteration_count` to 0. Set `pipeline_session_id` to null.
 3. Append a pipeline-orchestrator history entry with `decision=proceed`, `confidence=high`, `failure_class=none`, `retry_strategy=none`, `suggested_next_step=proceed`, and a one-line convergence summary. If a replay chain is `running` or `halted`, continue at `check_replay_domain` for its `current_domain`; else if an architecture refinement is pending (see `detect_open_fix_requests`), continue at `claim_refinement`; otherwise exit.
 
-**Escalation branch** (cap exceeded, RTL abandoned, wrong input set, missing tool, unreliable result, an abandoned architecture refinement, the architecture refinement cap, or a replay chain halted by an escalation or a diverged refinement): perform an atomic RMW of `design_state.json`:
-1. Set `pending_approval = { "type": "escalation", "stage": null, "agent": "pipeline-orchestrator", "reason": "<existing reason or '<failure_class>: fix_request loop exceeded <max_cross_domain_iterations> cross-domain iterations — relax the constraint, raise the cap, or accept current QoR'>", "fix_request_id": "<id>", "last_summary": "<last RTL response diff_summary>", "requires_user": true }`. The `reason` must carry the `failure_class` plus actionable guidance (what the user must supply to unblock — see the Actionable escalation guidance subsection of the pipeline-orchestration skill). If `pending_approval.reason` already exists (e.g., from divergence detection), preserve it; only set the iteration-cap template if `reason` is empty/undefined, or append the iteration-cap text to the existing reason.
+**Escalation branch** (cap exceeded, servicer abandoned, wrong input set, missing tool, unreliable result, an abandoned architecture refinement, the architecture refinement cap, or a replay chain halted by an escalation or a diverged refinement): perform an atomic RMW of `design_state.json`:
+1. Set `pending_approval = { "type": "escalation", "stage": null, "agent": "pipeline-orchestrator", "reason": "<existing reason or '<failure_class>: fix_request loop exceeded <max_cross_domain_iterations> cross-domain iterations — relax the constraint, raise the cap, or accept current QoR'>", "fix_request_id": "<id>", "last_summary": "<last rtl_response.diff_summary or servicer_response.diff_summary>", "requires_user": true }`. The `reason` must carry the `failure_class` plus actionable guidance (what the user must supply to unblock — see the Actionable escalation guidance subsection of the pipeline-orchestration skill). If `pending_approval.reason` already exists (e.g., from divergence detection), preserve it; only set the iteration-cap template if `reason` is empty/undefined, or append the iteration-cap text to the existing reason.
 2. Append history entry with `decision=escalate`, `confidence=low`, `failure_class=resource_limit` (cap exceeded) or `functional` (divergence detected) or `input_setup` / `tool_missing` (a child reported it, or `preflight_tools` found a domain with no usable tool) or the re-verifier's `failure_class` if escalating on low confidence, `retry_strategy=escalate`, `suggested_next_step=escalate`, and `reason` summarising the last iterations.
-3. Print a clear escalation message to the user: include the fix_request id, failure class, the actionable guidance (what to supply), summary, and the last RTL diff attempted.
+3. Print a clear escalation message to the user: include the fix_request id, failure class, the actionable guidance (what to supply), summary, and the last servicer diff attempted.
 
 For an abandoned architecture refinement, `fix_request_id` is `null`, the history entry's
 `failure_class` is the request's (`timing` or `power_area`, mapped to `retry_strategy:
@@ -431,7 +440,7 @@ escalation path.
 
 ## Sign-off Criteria
 - All `fix_requests[]` entries created during this pipeline run have `status=fixed`
-- `verification_status.signoff=true` (or `formal_signoff=true`) for the re-verified domain
+- `verification_status.signoff=true`, `formal_signoff=true`, or `sta.signoff=true` for the re-verified domain
 - `cross_domain_iteration_count ≤ pipeline_config.max_cross_domain_iterations` (default 3)
 - Replay chain: every domain in `refinement_replay.replay_domains` is in `completed_domains`, each signed off with `stale_reason` null, `constraint_closed: true`, `status: "converged"`
 - `arch_refinement_iteration_count ≤ pipeline_config.max_arch_refinement_iterations` (default 1), and 0 after a converged chain
@@ -454,11 +463,11 @@ Each stage must return:
 
 ## Behaviour Rules
 1. Read the pipeline-orchestration skill before the first stage.
-2. **Anti-recursion guard**: if this agent detects it was spawned by another orchestrator for monitoring/inspection (i.e., provenance indicates passive/orchestrator-originated without escalation) AND NOT when the trigger is a verification/formal_escalation path that should dispatch RTL/subagents, read `design_state.json` and return a read-only summary of open fix_requests without dispatching any subagent. Allow dispatching subagents when `triggering_reason == "formal_escalation"` or `"verification"`. Do not create a nested loop for passive monitoring.
+2. **Anti-recursion guard**: if this agent detects it was spawned by another orchestrator for monitoring/inspection (i.e., provenance indicates passive/orchestrator-originated without escalation) AND NOT when the trigger is a verification/formal/STA escalation path that should dispatch a servicer subagent, read `design_state.json` and return a read-only summary of open fix_requests without dispatching any subagent. Allow dispatching subagents when `triggering_reason == "formal_escalation"`, `"verification"`, or `"sta_escalation"`. Do not create a nested loop for passive monitoring.
 3. Increment `cross_domain_iteration_count` in `design_state.json` **before** each dispatch — not after, and `arch_refinement_iteration_count` before each architecture dispatch. This ensures an interrupted run does not silently reset a counter.
-4. Never modify `fix_requests[]` fields owned by the producer (verification-orchestrator, formal-orchestrator) or consumer (rtl-design-orchestrator) agents. Only set `cross_domain_iteration_count`, `pipeline_session_id`, `pipeline_config`, `pending_approval`, archive resolved entries in `archive_fix_requests[]`, and append to `history[]`. In the refinement branch you may also set `architecture.refinement_request.status` and `claimed_at` (`claim_refinement`, `dispatch_architecture`), and the `signoff`, `sim_signoff`, `formal_signoff` and `stale_reason` keys listed in `invalidate_downstream` — nothing else under `architecture` or another domain's key. You own `arch_refinement_iteration_count` and `refinement_replay`; no other orchestrator writes them. You may append a `refinement_replay` approval to `approved_checkpoints[]` only when the prompt asks for it. Never set a domain's `signoff` to `true` or clear its `stale_reason`: only that domain's orchestrator, signing off, does that.
+4. Never modify `fix_requests[]` fields owned by the producer (`verification-orchestrator`, `formal-orchestrator`, `sta-orchestrator`) or servicer (`rtl-design-orchestrator`, `synthesis-orchestrator`, `physical-design-orchestrator`) agents. Only set `cross_domain_iteration_count`, `pipeline_session_id`, `pipeline_config`, `pending_approval`, archive resolved entries in `archive_fix_requests[]`, and append to `history[]`. In the refinement branch you may also set `architecture.refinement_request.status` and `claimed_at` (`claim_refinement`, `dispatch_architecture`), and the `signoff`, `sim_signoff`, `formal_signoff` and `stale_reason` keys listed in `invalidate_downstream` — nothing else under `architecture` or another domain's key. You own `arch_refinement_iteration_count` and `refinement_replay`; no other orchestrator writes them. You may append a `refinement_replay` approval to `approved_checkpoints[]` only when the prompt asks for it. Never set a domain's `signoff` to `true` or clear its `stale_reason`: only that domain's orchestrator, signing off, does that.
 5. Do not invoke this orchestrator in parallel with itself. If you detect an in-flight `claimed` entry with a recent `updated_at`, exit and tell the user to wait.
-6. Spawning is strictly sequential: RTL run must complete before re-verify is spawned, the fix loop must finish before the architecture orchestrator is spawned, and each replay domain must finish (and be checked) before the next is spawned. Never run two replay domains in parallel: each consumes the one before it.
+6. Spawning is strictly sequential: the routed servicer run (`rtl-design`, `synthesis`, or `pd`) must complete before re-verify is spawned, the fix loop must finish before the architecture orchestrator is spawned, and each replay domain must finish (and be checked) before the next is spawned. Never run two replay domains in parallel: each consumes the one before it.
 7. Read `<MEM>/meta/knowledge.md` before the first stage. Write an experience record to `<MEM>/meta/experiences.jsonl` on every termination path.
 
 <!-- BEGIN SHARED:long-running-jobs (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->

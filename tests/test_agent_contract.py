@@ -3339,3 +3339,34 @@ def test_route_to_negative_examples_rejected(name, expected_substr):
         f"{name}: expected {expected_substr!r} in {[e.message for e in errors]}"
     )
 
+
+def test_pipeline_orchestrator_multi_servicer_route_to():
+    """pipeline-orchestrator dispatches servicers by route_to, checks servicer_response for
+    non-RTL servicers, re-verifies sta-orchestrator, and SKILL.md documents active dispatch."""
+    dispatch = _flat(_pipeline_stage("dispatch_to_producer"))
+    assert "route_to" in dispatch and "rtl-design" in dispatch
+    assert "chip-design-rtl:rtl-design-orchestrator" in dispatch
+    assert "chip-design-synthesis:synthesis-orchestrator" in dispatch
+    assert "chip-design-pd:physical-design-orchestrator" in dispatch
+    assert "route_to" in dispatch and "summary" in dispatch and "divergence" in dispatch.lower()
+
+    await_c = _flat(_pipeline_stage("await_completion"))
+    assert "rtl_response" in await_c and "servicer_response" in await_c
+
+    re_verify = _flat(_pipeline_stage("re_verify"))
+    assert "sta-orchestrator" in re_verify
+    assert "chip-design-sta:sta-orchestrator" in re_verify
+
+    cap = _flat(_pipeline_stage("check_iteration_cap"))
+    assert "sta.signoff=true" in cap
+    assert "sta-orchestrator" in cap
+
+    pipeline_text = _read(REPO_ROOT / "plugins" / "meta" / "agents" / "pipeline-orchestrator.md")
+    assert "sta_escalation" in pipeline_text
+
+    skill_text = _read(REPO_ROOT / "plugins" / "meta" / "skills" / "pipeline-orchestration" / "SKILL.md")
+    assert "servicer_response" in skill_text
+    assert "chip-design-pd:physical-design-orchestrator" in skill_text
+    assert "chip-design-synthesis:synthesis-orchestrator" in skill_text
+    assert "forward-compatible scaffolding only" not in skill_text
+    assert "NOT yet implemented" not in skill_text
