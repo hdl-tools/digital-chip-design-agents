@@ -2783,9 +2783,10 @@ OWN_DOMAIN_KEY = {
 }
 CHECKPOINT_GATE = re.compile(
     r"Checkpoint gate \(at `(?P<stage>[a-z_]+)` only.*?If `\"(?P<listed>[a-z_]+)\"` is in "
-    r"`checkpoints` and not in `approved_checkpoints\[\]\.stage`.*?\"stage\": \"(?P<pending>[a-z_]+)\""
-    r".*?On re-invocation: if `\"(?P<approved>[a-z_]+)\"` is now in `approved_checkpoints\[\]\.stage`"
-    r"(?P<resume>[^\n]*)",
+    r"`checkpoints` and has no matching entry in `approved_checkpoints\[\]` for the active scope "
+    r"\(Stage Gating and Escalation, item 5\):.*?\"stage\": \"(?P<pending>[a-z_]+)\""
+    r".*?On re-invocation: if `\"(?P<approved>[a-z_]+)\"` now has a matching entry in "
+    r"`approved_checkpoints\[\]` for the active scope,(?P<resume>[^\n]*)",
 )
 
 
@@ -3548,4 +3549,64 @@ def test_ams_plugin_contract():
     for line in loop_back.splitlines():
         if "`input_setup`" in line or "`tool_missing`" in line:
             assert "escalate" in line, f"must escalate, not loop back: {line}"
+
+
+# ── Issue #165: Scoped Checkpoint Approvals ──────────────────────────────────
+
+def test_scoped_checkpoint_approval_contract():
+    """#165: approved_checkpoints[] matching is scoped by refinement_id (replay/refinement)
+    or scope (standalone), never blindly global on stage alone."""
+    stage_gating = _flat(
+        _read(SHARED_SECTIONS).split("<!-- BLOCK stage-gating", 1)[1].split("<!-- END BLOCK", 1)[0]
+    )
+    for needle in (
+        "Scoped approval matching (`approved_checkpoints[]`)",
+        "refinement_id == refinement_replay.refinement_id",
+        "Unscoped legacy entries (no `refinement_id`)",
+        "refinement_id == architecture.refinement_request.requested_at",
+        "an entry carrying `refinement_id` never matches a standalone run",
+        "an entry carrying `scope` matches only when",
+    ):
+        assert needle in stage_gating, needle
+
+    stale = _flat(
+        _read(SHARED_SECTIONS).split("<!-- BLOCK stale-signoff", 1)[1].split("<!-- END BLOCK", 1)[0]
+    )
+    assert "whose `refinement_id` equals `refinement_replay.refinement_id`" in stale
+    assert "an unscoped pre-refinement approval does not match" in stale
+
+    skill = _flat(_read(REPO_ROOT / "plugins" / "meta" / "skills" / "pipeline-orchestration" / "SKILL.md"))
+    assert "Scoped approval matching (#165)" in skill
+    assert "refinement_id == refinement_replay.refinement_id" in skill
+
+    mem_readme = _flat(_read(REPO_ROOT / "memory" / "README.md"))
+    assert "scoped matching #165" in mem_readme
+    assert "unscoped pre-refinement entries do not match" in mem_readme
+
+    pipeline = _flat(_read(PIPELINE_AGENT))
+    assert "pending_approval.refinement_id" in pipeline
+    assert "an unscoped pre-refinement approval does not match" in pipeline
+
+
+def test_replay_examples_use_scoped_checkpoint_approvals():
+    """#165: halted replay example shows a pre-refinement unscoped approval not bypassing
+    the replay gate; converged replay example scopes regression_signoff to refinement_id."""
+    halted = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay_halted.json"))
+    ref_id = halted["refinement_replay"]["refinement_id"]
+    assert halted["pending_approval"]["type"] == "checkpoint"
+    assert halted["pending_approval"]["refinement_id"] == ref_id
+    unscoped_prior = [
+        a for a in halted["approved_checkpoints"]
+        if a["stage"] == "regression_signoff" and "refinement_id" not in a
+    ]
+    assert len(unscoped_prior) == 1, "halted example should demonstrate unscoped prior approval did not bypass replay gate"
+
+    converged = json.loads(_read(EXAMPLES / "design_state.arch_refinement_replay_converged.json"))
+    conv_ref_id = converged["refinement_replay"]["refinement_id"]
+    reg_approvals = [a for a in converged["approved_checkpoints"] if a["stage"] == "regression_signoff"]
+    assert len(reg_approvals) == 1
+    assert reg_approvals[0].get("refinement_id") == conv_ref_id, (
+        "converged example must scope regression_signoff approval to refinement_id"
+    )
+
 

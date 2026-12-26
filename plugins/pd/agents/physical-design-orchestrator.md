@@ -145,7 +145,7 @@ Each stage must return:
 4. Output: GDS-II, sign-off STA report, DRC clean, LVS clean, power report
 5. Read `<MEM>/pd/knowledge.md` before the first stage. Write an experience record to `<MEM>/pd/experiences.jsonl` at the end of **every task invocation** — including a scoped single-stage task (one stage, one shard of a batch, a report-only or analysis-only request), which is a complete run for this rule and not "a step that did not terminate the flow" — and on signoff, escalation, max-iterations exceeded, early error, turn budget, or user interruption. If signoff was not achieved, set `signoff_achieved: false` and populate only the stages that completed. When a later result in the same task invalidates one already recorded (a PASS that a negative control shows was unverifiable, a figure that a re-run corrects), upsert the record with the corrected values and say in `notes` what was superseded and why; when the invalidated result was recorded by an earlier run, set this record's `supersedes` to that run's `run_id` and leave the earlier record unchanged.
 6. Per-stage trace: after each stage completes (PASS, FAIL, or WARN), atomically append one `history[]` entry to `design_state.json` using the stage's output `confidence`, `failure_class`, `retry_strategy`, and `suggested_next_step`. Use the 10-field schema shown in the Design State section below. Derive `retry_strategy` from `failure_class` via the Failure Classification & Retry Strategy table below; `failure_class: none` ⇒ `retry_strategy: none`. Every FAIL/WARN entry must carry a non-`none` `failure_class` and its mapped `retry_strategy`; the checkpoint-gate and (where present) constraint-validation history entries below also include `retry_strategy` (`none` for `await_approval`/checkpoint; `escalate` for constraint_gap). When escalating, the terminal `history[]` entry's `reason` must state the `failure_class` plus what the user must supply to unblock; where a gate also sets `pending_approval`, its `reason` must say the same. The last entry written is the terminal entry read by downstream orchestrators.
-7. Checkpoint gate (at `signoff` only): before setting `pd.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"signoff"` is in `checkpoints` and not in `approved_checkpoints[].stage`: (a) atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "checkpoint", "stage": "signoff", "agent": "physical-design-orchestrator", "reason": "checkpoint pd_signoff requires human approval before tape-out proceeds", "fix_request_id": null, "last_summary": "<QoR one-liner: WNS, DRC violations, util_pct>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `pd.signoff=true`. On re-invocation: if `"signoff"` is now in `approved_checkpoints[].stage`, clear `pending_approval` (set null) if it still holds this gate's own entry — leave any other entry in place (Stage Gating and Escalation, item 5) — and proceed.
+7. Checkpoint gate (at `signoff` only): before setting `pd.signoff=true`, read `pipeline_config.checkpoints` and `approved_checkpoints` from `design_state.json`. If `"signoff"` is in `checkpoints` and has no matching entry in `approved_checkpoints[]` for the active scope (Stage Gating and Escalation, item 5): (a) atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "checkpoint", "stage": "signoff", "agent": "physical-design-orchestrator", "reason": "checkpoint pd_signoff requires human approval before tape-out proceeds", "fix_request_id": null, "last_summary": "<QoR one-liner: WNS, DRC violations, util_pct>", "requires_user": true }`, (b) append a `history[]` entry with `decision: "await_approval"`, `confidence: "high"`, `failure_class: "none"`, `suggested_next_step: "escalate"`, (c) print the gate message, (d) halt without setting `pd.signoff=true`. On re-invocation: if `"signoff"` now has a matching entry in `approved_checkpoints[]` for the active scope, clear `pending_approval` (set null) if it still holds this gate's own entry — leave any other entry in place (Stage Gating and Escalation, item 5) — and proceed.
 8. Constraint validation (at `floorplan`, skip in fix-request-servicing mode): read `design_state.constraints`. Required: `clock.clk_mhz`, `area.area_um2`, `power.power_mw`; `pvt_corners` with at least one entry having non-null `voltage_v` and `temp_c`. For each missing required key, perform atomic RMW — unless `pending_approval` already holds another entry (Stage Gating and Escalation, item 5), set `pending_approval = { "type": "constraint_gap", "stage": "floorplan", "agent": "physical-design-orchestrator", "reason": "required constraint <key> missing from design_state.constraints", "fix_request_id": null, "last_summary": "<comma-separated missing keys>", "requires_user": true }`, append a `history[]` entry with `decision: "escalate"`, `failure_class: "spec_gap"`, `suggested_next_step: "escalate"`, `constraint_ref: "<missing key>"`, and halt. **Comparison runs**: when `design_state.pipeline_config.comparison_run` is `true` (a benchmark of one flow against another, not a product build), a missing `area.area_um2` or `power.power_mw` is not a gap: record `"comparison run, no target"` for it in the stage `reason` and proceed; `clock.clk_mhz` and `pvt_corners` stay required, because every compared flow must be judged at the same clock and corners. Also read optional `constraints.objective` (default `mode: "satisfice"`; never triggers `constraint_gap` when absent). For optional absent constraints (utilization targets, IR drop, leakage, skew, fanout), use schema defaults and include a fallback note in the stage `reason`. Tag `constraint_ref` when evaluating PPA QoR (e.g. `"area.utilization_pct_max"`, `"power.ir_drop_pct_max"`).
 9. Two-fidelity PPA exploration & optimization scoring:
    - **Two-fidelity screening rule:** when comparing floorplan/placement/CTS knobs (`CORE_UTILIZATION`, synthesis recipes, clock tree settings), screen candidates at **post-CTS (`4_1_cts.json`, `cts_proxy`)** using `python3 <TOOLS>/ppa_score.py --design-state design_state.json --orfs-run <name>=<dir> --fidelity cts_proxy --json` (~5× faster than detailed route, within ~1–2% of final feasible area/power and ~0.06 ns WNS), and promote only feasible Pareto winners to full detailed route + extraction + sign-off STA/power/DRC (`signoff` fidelity). Locate `tools/ppa_score.py` in the repo checkout or `<data>/chip-design-agents/digital/runtime/tools/ppa_score.py`.
@@ -278,10 +278,33 @@ These rules apply to every stage and take precedence over keeping the flow movin
      only when it is `null` or already holds your gate's own entry. When it holds anything else
      — another orchestrator's gate, an escalation, a refinement replay — leave it unchanged,
      halt as your gate says, and record the gate in the `history[]` entry and your report only.
-   - **Clearing.** Once your gate is satisfied (its stage is in
-     `approved_checkpoints[].stage`, or the missing constraint is now present), set
+   - **Clearing.** Once your gate is satisfied (its stage has a matching entry in
+     `approved_checkpoints[]` for the active scope, or the missing constraint is now present), set
      `pending_approval` to `null` only if it still holds your gate's own entry. Leave any other
      entry in place and carry on.
+   - **Scoped approval matching (`approved_checkpoints[]`).** A checkpoint gate never matches
+     blindly on `stage` alone:
+     - *Inside a replay chain* (`refinement_replay.status == "running"` and `current_domain` is
+       this domain): active scope is `refinement_id = refinement_replay.refinement_id`. Match only
+       an entry with `stage == <stage>` **and** `refinement_id == refinement_replay.refinement_id`.
+       Unscoped legacy entries (no `refinement_id`) and entries naming a different `refinement_id`
+       do **not** match. Include `"refinement_id": "<refinement_replay.refinement_id>"` in
+       `pending_approval` when halting.
+     - *Inside architecture refinement mode* (`architecture-orchestrator` servicing an active
+       `architecture.refinement_request`): active scope is
+       `refinement_id = architecture.refinement_request.requested_at`. Match only an entry with
+       `stage == "arch_signoff"` **and** `refinement_id == architecture.refinement_request.requested_at`.
+       An unscoped `arch_signoff` approval from an earlier run does **not** match. Include
+       `"refinement_id": "<architecture.refinement_request.requested_at>"` in `pending_approval`
+       when halting.
+     - *Standalone run* (neither a replay chain nor architecture refinement mode): an entry carrying
+       `refinement_id` never matches a standalone run; an entry carrying `scope` matches only when
+       the current run's scope (e.g. `run_id`, `pipeline_session_id`, or artifact revision) equals
+       `entry.scope`; an unscoped legacy entry (neither `refinement_id` nor `scope`) matches only
+       in standalone runs for backward compatibility.
+     - When executing an explicit `"approve checkpoint <stage>"` prompt instruction, write
+       `"refinement_id": "<active_refinement_id>"` in replay/refinement mode, or
+       `"scope": "<current_run_id>"` in a standalone run, so new approvals are scoped by default.
    - Never write or clear `refinement_replay`, and never remove another agent's entry from
      `approved_checkpoints[]`.
 6. Whenever item 3, 4 or 7 escalates, leave the domain `signoff` field `false` and write
@@ -399,11 +422,13 @@ those results were produced against the previous microarchitecture.
    record the gate in the `history[]` entry and your report only.
 4. **Inside a replay chain.** When `refinement_replay.status` is `"running"` and its
    `current_domain` is yours, the pipeline-orchestrator dispatched you as one step of the
-   chain. Run your full flow to sign-off; your checkpoint gate works as usual (once approved,
-   the chain resumes at your domain). If a hand-over job, an escalation or a gate stops you
-   short, leave `signoff` and `stale_reason` as they are and say exactly why in the terminal
-   `history[]` entry — the pipeline-orchestrator reads it to halt and later resume the chain.
-   Never write `refinement_replay` or `arch_refinement_iteration_count`.
+   chain. Run your full flow to sign-off; your checkpoint gate works as usual, matching only an
+   `approved_checkpoints[]` entry whose `refinement_id` equals `refinement_replay.refinement_id`
+   (an unscoped pre-refinement approval does not match — see Stage Gating and Escalation, item 5;
+   once approved for this `refinement_id`, the chain resumes at your domain). If a hand-over job,
+   an escalation or a gate stops you short, leave `signoff` and `stale_reason` as they are and
+   say exactly why in the terminal `history[]` entry — the pipeline-orchestrator reads it to halt
+   and later resume the chain. Never write `refinement_replay` or `arch_refinement_iteration_count`.
 <!-- END SHARED:stale-signoff -->
 
 <!-- BEGIN SHARED:long-running-jobs (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->

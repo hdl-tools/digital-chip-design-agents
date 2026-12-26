@@ -197,10 +197,33 @@ These rules apply to every stage and take precedence over keeping the flow movin
      only when it is `null` or already holds your gate's own entry. When it holds anything else
      — another orchestrator's gate, an escalation, a refinement replay — leave it unchanged,
      halt as your gate says, and record the gate in the `history[]` entry and your report only.
-   - **Clearing.** Once your gate is satisfied (its stage is in
-     `approved_checkpoints[].stage`, or the missing constraint is now present), set
+   - **Clearing.** Once your gate is satisfied (its stage has a matching entry in
+     `approved_checkpoints[]` for the active scope, or the missing constraint is now present), set
      `pending_approval` to `null` only if it still holds your gate's own entry. Leave any other
      entry in place and carry on.
+   - **Scoped approval matching (`approved_checkpoints[]`).** A checkpoint gate never matches
+     blindly on `stage` alone:
+     - *Inside a replay chain* (`refinement_replay.status == "running"` and `current_domain` is
+       this domain): active scope is `refinement_id = refinement_replay.refinement_id`. Match only
+       an entry with `stage == <stage>` **and** `refinement_id == refinement_replay.refinement_id`.
+       Unscoped legacy entries (no `refinement_id`) and entries naming a different `refinement_id`
+       do **not** match. Include `"refinement_id": "<refinement_replay.refinement_id>"` in
+       `pending_approval` when halting.
+     - *Inside architecture refinement mode* (`architecture-orchestrator` servicing an active
+       `architecture.refinement_request`): active scope is
+       `refinement_id = architecture.refinement_request.requested_at`. Match only an entry with
+       `stage == "arch_signoff"` **and** `refinement_id == architecture.refinement_request.requested_at`.
+       An unscoped `arch_signoff` approval from an earlier run does **not** match. Include
+       `"refinement_id": "<architecture.refinement_request.requested_at>"` in `pending_approval`
+       when halting.
+     - *Standalone run* (neither a replay chain nor architecture refinement mode): an entry carrying
+       `refinement_id` never matches a standalone run; an entry carrying `scope` matches only when
+       the current run's scope (e.g. `run_id`, `pipeline_session_id`, or artifact revision) equals
+       `entry.scope`; an unscoped legacy entry (neither `refinement_id` nor `scope`) matches only
+       in standalone runs for backward compatibility.
+     - When executing an explicit `"approve checkpoint <stage>"` prompt instruction, write
+       `"refinement_id": "<active_refinement_id>"` in replay/refinement mode, or
+       `"scope": "<current_run_id>"` in a standalone run, so new approvals are scoped by default.
    - Never write or clear `refinement_replay`, and never remove another agent's entry from
      `approved_checkpoints[]`.
 6. Whenever item 3, 4 or 7 escalates, leave the domain `signoff` field `false` and write
@@ -326,11 +349,13 @@ those results were produced against the previous microarchitecture.
    record the gate in the `history[]` entry and your report only.
 4. **Inside a replay chain.** When `refinement_replay.status` is `"running"` and its
    `current_domain` is yours, the pipeline-orchestrator dispatched you as one step of the
-   chain. Run your full flow to sign-off; your checkpoint gate works as usual (once approved,
-   the chain resumes at your domain). If a hand-over job, an escalation or a gate stops you
-   short, leave `signoff` and `stale_reason` as they are and say exactly why in the terminal
-   `history[]` entry — the pipeline-orchestrator reads it to halt and later resume the chain.
-   Never write `refinement_replay` or `arch_refinement_iteration_count`.
+   chain. Run your full flow to sign-off; your checkpoint gate works as usual, matching only an
+   `approved_checkpoints[]` entry whose `refinement_id` equals `refinement_replay.refinement_id`
+   (an unscoped pre-refinement approval does not match — see Stage Gating and Escalation, item 5;
+   once approved for this `refinement_id`, the chain resumes at your domain). If a hand-over job,
+   an escalation or a gate stops you short, leave `signoff` and `stale_reason` as they are and
+   say exactly why in the terminal `history[]` entry — the pipeline-orchestrator reads it to halt
+   and later resume the chain. Never write `refinement_replay` or `arch_refinement_iteration_count`.
 <!-- END BLOCK stale-signoff -->
 
 <!-- BLOCK long-running-jobs

@@ -1,0 +1,13 @@
+{
+  "_comment": "Invalid: approved_checkpoints[] entry with empty scope string (violates minLength: 1).",
+  "format_version": "1.5",
+  "design_name": "example_dsp_core",
+  "approved_checkpoints": [
+    {
+      "stage": "rtl_signoff",
+      "scope": "",
+      "approved_at": "2026-05-01T12:00:00Z",
+      "approved_by": "user"
+    }
+  ]
+}

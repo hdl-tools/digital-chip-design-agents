@@ -50,9 +50,10 @@
               "minItems": 1,
               "items": { "$ref": "#/$defs/replayDomain" }
             },
-            "refinement_id": { "type": "string" }
+            "refinement_id": { "type": ["string", "null"] },
+            "scope": { "type": ["string", "null"] }
           },
-          "comment": "refinement_replay is set by the pipeline-orchestrator after an architecture refinement closed and downstream sign-offs were invalidated. It names the domains to re-run, in order; no replay runs unattended.",
+          "comment": "refinement_replay is set by the pipeline-orchestrator after an architecture refinement closed and downstream sign-offs were invalidated. It names the domains to re-run, in order; no replay runs unattended. Domain checkpoint gates inside a replay chain or architecture refinement mode set refinement_id so the user approves the active refinement scope (#165).",
           "if": { "properties": { "type": { "const": "refinement_replay" } } },
           "then": { "required": ["replay_domains", "selected_candidate", "constraint_ref", "measured"] }
         }
@@ -65,10 +66,11 @@
         "required": ["stage"],
         "additionalProperties": true,
         "properties": {
-          "stage": { "type": "string" },
-          "refinement_id": { "type": "string" }
+          "stage": { "type": "string", "minLength": 1 },
+          "refinement_id": { "type": "string", "minLength": 1 },
+          "scope": { "type": "string", "minLength": 1 }
         },
-        "comment": "An approval of a refinement replay (stage refinement_replay) names the refinement it approves by refinement_id, the requested_at of the serviced refinement_history[] entry, so an approval of an earlier refinement never starts a later chain.",
+        "comment": "An approval of a refinement replay (stage refinement_replay) names the refinement it approves by refinement_id, the requested_at of the serviced refinement_history[] entry, so an approval of an earlier refinement never starts a later chain. Domain checkpoints approved inside a replay chain or architecture refinement mode also carry refinement_id; standalone approvals may carry scope (e.g. run_id or artifact revision) so an approval does not silently carry over to later runs (#165). Unscoped legacy entries (neither refinement_id nor scope) match only outside a replay chain and outside architecture refinement mode.",
         "if": { "properties": { "stage": { "const": "refinement_replay" } } },
         "then": { "required": ["refinement_id"] }
       }
