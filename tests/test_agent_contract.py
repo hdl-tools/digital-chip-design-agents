@@ -3434,3 +3434,20 @@ def test_power_intent_plugin_contract():
     assert "servicer_response" in orch
     assert '"power_intent"' in orch
 
+
+def test_power_intent_review_fixes():
+    """Verify Important final-review findings:
+    (1) power-intent is a route_to servicer, not an unwired fix_request producer;
+    (2) docs/MASTER_INDEX.md includes chip-design-power-intent and 17 Orchestrators / 18 Skill Files."""
+    orch = _read(REPO_ROOT / "plugins" / "power-intent" / "agents" / "power-intent-orchestrator.md")
+    assert 'route_to: "rtl-design"' not in orch
+    assert "open `fix_request`" not in orch
+
+    skill = _read(REPO_ROOT / "plugins" / "power-intent" / "skills" / "power-intent" / "SKILL.md")
+    assert "open RTL fix" not in skill
+
+    master_index = _read(REPO_ROOT / "docs" / "MASTER_INDEX.md")
+    assert "chip-design-power-intent" in master_index
+    assert "17 Orchestrators" in master_index
+    assert "18 Skill Files" in master_index
+

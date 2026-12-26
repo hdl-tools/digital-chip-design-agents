@@ -66,7 +66,7 @@ yourself; tell the user which one would help.
 - static_lp_checks FAIL (missing ISO/LS or UPF rule error)    → upf_authoring      (max 3×) `connectivity`
 - static_lp_checks FAIL (illegal PST or missing AON domain)   → power_architecture (max 2×) `power_area`
 - power_aware_sim FAIL (clamp/retention UPF strategy bug)     → upf_authoring      (max 3×) `functional`
-- power_aware_sim FAIL (PMU sequencing / RTL control bug)     → escalate upstream  `functional` (open `fix_request` with `route_to: "rtl-design"` if pipeline-managed)
+- power_aware_sim FAIL (PMU sequencing / RTL control bug)     → escalate upstream  `functional` (Stage Gating item 4 — report failing sequence and RTL control signal for `chip-design-rtl`)
 - static_lp_checks / power_aware_sim FAIL (wrong RTL/UPF set) → escalate `input_setup`
 - static_lp_checks / power_aware_sim FAIL (no LP/PA tool)     → escalate `tool_missing` (or record `not checked` with reason if user authorized syntax-only mode)
 

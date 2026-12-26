@@ -137,7 +137,7 @@ Guides end-to-end IEEE 1801 (UPF 2.1 / 3.0) power intent authoring and verificat
 ### Domain Rules
 1. Run static low-power structural verification (VC LP, Conformal Low Power, Questa PA, or SpyGlass LP) on elaborated RTL + UPF (and again on post-synthesis/post-PD netlist when invoked in sign-off or fix-request mode).
 2. Verify zero missing isolation cells (`ISO_MISSING`), zero missing level shifters (`LS_MISSING`), zero redundant/conflicting strategies, zero illegal power-state transitions, and zero floating supply nets or unbuffered always-on paths through switched domains.
-3. Classify every reported violation by root cause: UPF strategy bug (fix in `upf_authoring`), RTL connectivity/control bug (escalate `connectivity` / open RTL fix), or waiver requiring user sign-off.
+3. Classify every reported violation by root cause: UPF strategy bug (fix in `upf_authoring`), RTL connectivity/control bug (escalate `connectivity` upstream to RTL), or waiver requiring user sign-off.
 4. Never waive a missing isolation or missing level-shifter error without documented electrical/architectural proof and explicit user approval.
 5. If no commercial static LP tool is installed, run open-source UPF syntax/structural checks and record commercial structural checks (`ISO_MISSING`, `LS_MISSING`, `AON_FEEDTHROUGH`) as `not checked` with reason `tool_missing` — never as 0 errors.
 
