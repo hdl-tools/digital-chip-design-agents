@@ -2,6 +2,41 @@
 
 ## [Unreleased]
 
+## [1.13.0] — 2026-12-26
+
+Two new adjacent domain plugins from `FUTURE_WORK.md` Item 12 — **Silicon Validation / Debug**
+(`chip-design-silicon-val`, 18th plugin, #183) and **AMS Integration** (`chip-design-ams`, 19th
+plugin, #184). Highlights:
+
+- **New 18th plugin: Silicon Validation / Debug (`chip-design-silicon-val`, #183).**
+  - Added `plugins/silicon-val/` (`plugin.json`, 5-stage `silicon-validation` `SKILL.md`:
+    `bringup_prep → ate_pattern_bringup → silicon_characterization → failure_triage →
+    silicon_signoff`, and `silicon-val-orchestrator.md` synced via
+    `tools/agent_shared_sections.md`).
+  - Covers lab/ATE bring-up plans, STIL/WGL pattern correlation, PVT shmoo characterization,
+    scan-dump failure triage, and production silicon sign-off with honest offline/no-ATE fallback
+    (`not checked` reporting; `silicon_val.signoff=true` withheld without measured pass or
+    explicit user waiver).
+  - Registered `silicon-val` across `memory/silicon-val/`, `memory-keeper` (`distill.py`,
+    `memory_root.py`, `SKILL.md`), `tools/qor_trends.py`, `.claude-plugin/marketplace.json`,
+    all IDE installers (`install.sh`, `install.ps1`, `bin/install.mjs`, `ides/`),
+    `.github/workflows/validate.yml`, `docs/PIPELINE.md`, `docs/MASTER_INDEX.md`, `README.md`,
+    and `FUTURE_WORK.md`.
+- **New 19th plugin: AMS Integration (`chip-design-ams`, #184).**
+  - Added `plugins/ams/` (`plugin.json`, 5-stage `ams-integration` `SKILL.md`:
+    `analog_ip_qualification → behavioral_modeling → mixed_signal_cosim →
+    peripheral_fw_handoff → ams_signoff`, and `ams-orchestrator.md` synced via
+    `tools/agent_shared_sections.md`).
+  - Covers analog IP qualification (PLLs, ADCs, LDOs, SerDes), Verilog-A / SystemVerilog-RNM
+    behavioral modeling, mixed-signal co-simulation, analog peripheral firmware handoff, and
+    AMS sign-off with honest SPICE/AMS-simulator fallback (`not checked` reporting;
+    `ams.signoff=true` withheld without measured pass or explicit user waiver).
+  - Registered `ams` across `memory/ams/`, `memory-keeper` (`distill.py`, `memory_root.py`,
+    `SKILL.md`), `tools/qor_trends.py`, `.claude-plugin/marketplace.json`, all IDE installers
+    (`install.sh`, `install.ps1`, `bin/install.mjs`, `ides/`), `.github/workflows/validate.yml`
+    (19 plugins/agents/applyto), `docs/PIPELINE.md`, `docs/MASTER_INDEX.md`, `README.md`, and
+    `FUTURE_WORK.md`.
+
 ## [1.12.0] — 2026-12-26
 
 Multi-servicer cross-domain fix dispatch (`route_to`, #180) and the 17th plugin — **Power

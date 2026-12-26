@@ -1,6 +1,6 @@
 {
   "name": "chip-design-ams",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "AMS integration — qualifying analog IP blocks (PLLs, ADCs, LDOs, SerDes), behavioral RNM/Verilog-A modeling, mixed-signal co-simulation, and peripheral firmware/PD handoff",
   "author": { "name": "chuanseng-ng", "url": "https://github.com/chuanseng-ng" },
   "homepage": "https://github.com/hdl-tools/digital-chip-design-agents",

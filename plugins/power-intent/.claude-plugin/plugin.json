@@ -1,6 +1,6 @@
 {
   "name": "chip-design-power-intent",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Power intent and UPF design — IEEE 1801 power domains, PST, isolation/level-shifter/retention strategies, static LP checks, and power-aware simulation",
   "author": { "name": "chuanseng-ng", "url": "https://github.com/chuanseng-ng" },
   "homepage": "https://github.com/hdl-tools/digital-chip-design-agents",
