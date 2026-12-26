@@ -117,9 +117,13 @@ The same map in plain text:
 The pipeline orchestrator (`chip-design-meta`) runs these loops between domains. Its agent
 file, `plugins/meta/agents/pipeline-orchestrator.md`, holds the rules.
 
-- **Fix loop.** Verification or formal files a `fix_request` for a DUT bug. The pipeline
-  orchestrator dispatches RTL with that request, then re-runs the check that found the bug,
-  up to `pipeline_config.max_cross_domain_iterations` times (default 3) before it escalates.
+- **Fix loop (multi-servicer via `route_to`).** Verification or formal files a `fix_request`
+  for a DUT bug (`route_to: "rtl-design"`, default when absent); STA files a `fix_request`
+  with `route_to: "pd"` (ECO batch ≤ 2% cells) or `route_to: "synthesis"` (synthesis/SDC
+  timing/power fix). The pipeline orchestrator dispatches the routed servicer (`rtl-design`,
+  `synthesis`, or `pd`), verifies closure (`rtl_response` or `servicer_response`), and re-runs
+  the originating detector (`created_by`), up to `pipeline_config.max_cross_domain_iterations`
+  times (default 3) before it escalates.
 - **Architecture refinement.** Synthesis, PD or STA set `architecture.refinement_needed` when a
   constraint cannot be met at their level. When no `fix_request` is open, the pipeline
   orchestrator re-runs architecture in refinement mode, marks the downstream sign-offs it

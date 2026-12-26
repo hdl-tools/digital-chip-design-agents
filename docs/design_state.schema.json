@@ -292,7 +292,8 @@
         "updated_at": { "type": "string" },
         "created_by": { "type": "string" },
         "failure_class": {
-          "enum": ["functional", "protocol", "coverage_gap", "formal_cex"]
+          "enum": ["functional", "protocol", "coverage_gap", "formal_cex",
+                   "timing", "power_area", "drc_lvs"]
         },
         "retry_strategy": { "$ref": "#/$defs/retryStrategy" },
         "test_name": { "type": "string" },
@@ -305,8 +306,8 @@
         "observed_behavior": { "type": "string" },
         "session_id": { "type": ["string", "null"] },
         "route_to": {
-          "type": "string",
-          "description": "Optional, reserved forward-compatible dispatch hint naming the servicer domain for this fix (default: 'rtl-design'). Multi-servicer dispatch is NOT yet implemented — the pipeline-orchestrator currently always dispatches the RTL orchestrator. Present so the contract is forward-compatible if additional fix-servicer domains are added later."
+          "enum": ["rtl-design", "synthesis", "pd"],
+          "description": "Optional dispatch target naming the servicer domain for this fix (default when absent: 'rtl-design')."
         },
         "status": { "enum": ["open", "claimed", "fixed", "abandoned"] },
         "suspected_rtl": {
@@ -315,6 +316,21 @@
           "additionalProperties": true
         },
         "rtl_response": { "type": ["object", "null"] },
+        "servicer_response": {
+          "type": ["object", "null"],
+          "additionalProperties": true,
+          "required": ["fixed_at", "diff_summary", "files_changed"],
+          "properties": {
+            "fixed_at": { "type": "string" },
+            "diff_summary": { "type": "string" },
+            "files_changed": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "commit_ref": { "type": ["string", "null"] }
+          },
+          "description": "Populated by non-RTL servicers (synthesis, pd) when setting status='fixed'; mirrors rtl_response."
+        },
         "history": {
           "type": "array",
           "items": {
@@ -326,7 +342,24 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["route_to", "status"],
+            "properties": {
+              "route_to": { "enum": ["synthesis", "pd"] },
+              "status": { "const": "fixed" }
+            }
+          },
+          "then": {
+            "required": ["servicer_response"],
+            "properties": {
+              "servicer_response": { "type": "object" }
+            }
+          }
+        }
+      ]
     },
     "historyEntry": {
       "type": "object",

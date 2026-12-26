@@ -3300,3 +3300,97 @@ def test_ppa_objective_supporting_or_untouched_non_ppa_skills(domain):
             f"{_rel(path)}: non-PPA skill unexpectedly mentions constraints.objective"
         )
 
+
+# ── Item 14: Multi-Servicer Fix Dispatch (route_to) ──────────────────────────
+
+def test_fix_request_route_to_schema_contract():
+    """$defs.fixRequest constrains route_to to implemented servicers, accepts timing/power/drc
+    failure classes, defines servicer_response, and stays backward-compatible with legacy RTL
+    fix_requests that omit route_to and servicer_response."""
+    schema = json.loads(_read(SCHEMA))
+    fr = schema["$defs"]["fixRequest"]
+    props = fr["properties"]
+    assert props["route_to"].get("enum") == ["rtl-design", "synthesis", "pd"]
+    assert {"timing", "power_area", "drc_lvs"}.issubset(set(props["failure_class"]["enum"]))
+    assert "servicer_response" in props
+    legacy = json.loads(_read(EXAMPLES / "design_state.fix_request.json"))
+    assert not list(_validator().iter_errors(legacy)), "legacy fix_request fixture must remain valid"
+
+
+@pytest.mark.parametrize("name", [
+    "design_state.route_to_pd.json",
+    "design_state.route_to_synthesis.json",
+])
+def test_route_to_positive_examples_validate(name):
+    state = json.loads(_read(EXAMPLES / name))
+    errors = list(_validator().iter_errors(state))
+    assert not errors, f"{name}: {[e.message for e in errors]}"
+
+
+@pytest.mark.parametrize("name,expected_substr", [
+    ("design_state.bad_route_to.json", "unknown-domain"),
+    ("design_state.fixed_non_rtl_without_servicer_response.json", "is not of type 'object'"),
+])
+def test_route_to_negative_examples_rejected(name, expected_substr):
+    state = json.loads(_read(EXAMPLES / "invalid" / name))
+    errors = list(_validator().iter_errors(state))
+    assert errors, f"{name}: expected schema rejection but validated cleanly"
+    assert any(expected_substr in e.message for e in errors), (
+        f"{name}: expected {expected_substr!r} in {[e.message for e in errors]}"
+    )
+
+
+def test_pipeline_orchestrator_multi_servicer_route_to():
+    """pipeline-orchestrator dispatches servicers by route_to, checks servicer_response for
+    non-RTL servicers, re-verifies sta-orchestrator, and SKILL.md documents active dispatch."""
+    dispatch = _flat(_pipeline_stage("dispatch_to_producer"))
+    assert "route_to" in dispatch and "rtl-design" in dispatch
+    assert "chip-design-rtl:rtl-design-orchestrator" in dispatch
+    assert "chip-design-synthesis:synthesis-orchestrator" in dispatch
+    assert "chip-design-pd:physical-design-orchestrator" in dispatch
+    assert "route_to" in dispatch and "summary" in dispatch and "divergence" in dispatch.lower()
+
+    await_c = _flat(_pipeline_stage("await_completion"))
+    assert "rtl_response" in await_c and "servicer_response" in await_c
+
+    re_verify = _flat(_pipeline_stage("re_verify"))
+    assert "sta-orchestrator" in re_verify
+    assert "chip-design-sta:sta-orchestrator" in re_verify
+
+    cap = _flat(_pipeline_stage("check_iteration_cap"))
+    assert "sta.signoff=true" in cap
+    assert "sta-orchestrator" in cap
+
+    pipeline_text = _read(REPO_ROOT / "plugins" / "meta" / "agents" / "pipeline-orchestrator.md")
+    assert "sta_escalation" in pipeline_text
+
+    skill_text = _read(REPO_ROOT / "plugins" / "meta" / "skills" / "pipeline-orchestration" / "SKILL.md")
+    assert "servicer_response" in skill_text
+    assert "chip-design-pd:physical-design-orchestrator" in skill_text
+    assert "chip-design-synthesis:synthesis-orchestrator" in skill_text
+    assert "forward-compatible scaffolding only" not in skill_text
+    assert "NOT yet implemented" not in skill_text
+
+
+def test_sta_pd_synthesis_route_to_handoff():
+    """STA emits fix_requests for PD ECOs (route_to: pd) and synthesis/SDC fixes
+    (route_to: synthesis) and supports re-verification; PD and Synthesis implement
+    fix-request-servicing mode closing via servicer_response."""
+    sta = _read(REPO_ROOT / "plugins" / "sta" / "agents" / "sta-orchestrator.md")
+    assert 'route_to: "pd"' in sta or '"route_to": "pd"' in sta
+    assert 'route_to: "synthesis"' in sta or '"route_to": "synthesis"' in sta
+    assert "fix_requests" in sta.split("## Design State", 1)[1]
+    assert "refinement_request" in sta
+
+    pd = _read(REPO_ROOT / "plugins" / "pd" / "agents" / "physical-design-orchestrator.md")
+    assert 'route_to: "pd"' in pd or '"route_to": "pd"' in pd
+    assert "servicer_response" in pd
+    assert "fix_requests" in pd.split("## Design State", 1)[1]
+    assert "claimed" in pd.split("## Behaviour Rules", 1)[1].split("<!-- BEGIN SHARED", 1)[0]
+
+    synth = _read(REPO_ROOT / "plugins" / "synthesis" / "agents" / "synthesis-orchestrator.md")
+    assert 'route_to: "synthesis"' in synth or '"route_to": "synthesis"' in synth
+    assert "servicer_response" in synth
+    assert "fix_requests" in synth.split("## Design State", 1)[1]
+    assert "claimed" in synth.split("## Behaviour Rules", 1)[1].split("<!-- BEGIN SHARED", 1)[0]
+

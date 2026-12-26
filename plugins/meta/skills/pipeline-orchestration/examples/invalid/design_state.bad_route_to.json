@@ -1,0 +1,36 @@
+{
+  "_comment": "NEGATIVE fixture — intentionally invalid. Seeded fault: fix_requests[0].route_to 'unknown-domain' is not in the allowed route_to enum (rtl-design | synthesis | pd).",
+  "format_version": "1.5",
+  "design_name": "example_mac_unit",
+  "fix_requests": [
+    {
+      "id": "fr_bad_route_001",
+      "created_at": "2026-12-26T06:10:00Z",
+      "updated_at": "2026-12-26T06:10:00Z",
+      "created_by": "sta-orchestrator",
+      "route_to": "unknown-domain",
+      "failure_class": "timing",
+      "retry_strategy": "refine",
+      "test_name": "multi_corner_ss",
+      "property_or_assertion": null,
+      "seed": null,
+      "waveform_path": null,
+      "log_path": "sta/reports/eco.tcl",
+      "suspected_rtl": {
+        "module": "mac_unit",
+        "signal": null,
+        "file": null,
+        "line_range": [0, 0]
+      },
+      "summary": "Invalid route_to domain test",
+      "expected_behavior": "setup_wns_ns >= 0",
+      "observed_behavior": "setup_wns_ns = -0.1",
+      "session_id": "ps_20261226_060000",
+      "status": "open",
+      "rtl_response": null,
+      "servicer_response": null,
+      "history": []
+    }
+  ],
+  "history": []
+}
