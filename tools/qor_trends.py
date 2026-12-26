@@ -63,6 +63,7 @@ VALID_DOMAINS = [
     "pd",
     "power-intent",
     "rtl-design",
+    "silicon-val",
     "soc",
     "sta",
     "synthesis",
@@ -89,6 +90,7 @@ NUMERIC_METRICS: dict[str, list[str]] = {
            "ppa_score", "edap_pj_ns_mm2"],
     "power-intent": ["power_domains", "static_lp_errors", "missing_iso_count", "missing_ls_count", "pa_sim_pass_rate_pct"],
     "rtl-design": ["lint_errors", "cdc_violations"],
+    "silicon-val": ["ate_pattern_pass_pct", "vmin_v", "fmax_mhz", "silicon_power_mw", "open_errata_count"],
     "soc": ["ip_blocks_integrated", "memory_map_conflicts"],
     "sta": ["setup_wns_ns", "hold_wns_ns", "tns_ns", "failing_paths", "power_mw", "runtime_s",
             "peak_rss_gb", "ppa_score", "edap_pj_ns_mm2"],
@@ -106,7 +108,7 @@ HIGHER_IS_BETTER = {
     "proved", "ip_blocks_integrated", "functional_coverage_pct",
     "ii_achieved", "timing_met", "abi_compliant", "simulation_pass",
     "synth_check_pass", "build_pass", "projected_repair_yield_pct",
-    "pa_sim_pass_rate_pct", "ppa_score",
+    "pa_sim_pass_rate_pct", "ate_pattern_pass_pct", "ppa_score",
     # Timing slack: 0 = clean, negative = violation; closer to 0 is better
     "wns_ns", "setup_wns_ns", "hold_wns_ns", "tns_ns",
 }

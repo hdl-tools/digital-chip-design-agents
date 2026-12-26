@@ -119,6 +119,7 @@ sign-off stage passes all criteria; escalated, abandoned, and partial runs stay 
 | infrastructure | `tools_detected`, `tools_missing`, `wrappers_deployed`, `mcp_servers_configured`, `module_system`, `tool_versions` |
 | memory-ip    | `memory_instances`, `total_memory_area_um2`, `worst_access_time_ns`, `view_qa_errors`, `projected_repair_yield_pct` |
 | power-intent | `power_domains`, `static_lp_errors`, `missing_iso_count`, `missing_ls_count`, `pa_sim_pass_rate_pct` |
+| silicon-val  | `ate_pattern_pass_pct`, `vmin_v`, `fmax_mhz`, `silicon_power_mw`, `open_errata_count` |
 | pd           | `wns_ns`, `hold_wns_ns`, `tns_ns`, `drc_violations`, `lvs_errors`, `gds_area_um2`, `power_mw`, `util_pct`, `wirelength_um`, `runtime_s`, `peak_rss_gb`, `ppa_score`, `edap_pj_ns_mm2` |
 | rtl-design   | `lint_errors`, `cdc_violations`, `synth_check_pass`                  |
 | soc          | `ip_blocks_integrated`, `simulation_pass`, `memory_map_conflicts`    |
