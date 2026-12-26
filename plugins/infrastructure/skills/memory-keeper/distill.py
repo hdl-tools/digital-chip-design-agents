@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from memory_root import mark_distilled, resolve_memory_root  # noqa: E402
 
 VALID_DOMAINS = [
+    "ams",
     "architecture",
     "compiler",
     "dft",
@@ -55,6 +56,7 @@ VALID_DOMAINS = [
 
 # Numeric key_metrics fields per domain (used for range computation)
 METRIC_FIELDS = {
+    "ams": ["analog_blocks_qualified", "view_qa_errors", "model_correlation_err_pct", "cosim_pass_rate_pct", "open_ams_issues"],
     "architecture": ["estimated_mhz", "estimated_area_um2", "ppa_score", "edap_pj_ns_mm2"],
     "compiler": ["regression_pass_rate"],
     "dft": ["scan_coverage_pct", "atpg_fault_coverage_pct"],

@@ -292,7 +292,7 @@ approval is required).
 
 ## 12. New Adjacent Agent Domains
 
-The following domains are adjacent to the current 18-plugin pipeline and are not yet covered.
+The following domains are adjacent to the current 19-plugin pipeline and are not yet covered.
 Each represents a distinct discipline with its own toolchain and sign-off criteria.
 
 > **Implemented:**
@@ -308,20 +308,24 @@ Each represents a distinct discipline with its own toolchain and sign-off criter
 >   post-silicon bring-up plans, ATE STIL/WGL pattern bring-up, PVT shmoo characterization,
 >   scan-dump failure triage, and production silicon sign-off, deferring pre-silicon ATPG to DFT
 >   and board BSP/RTOS firmware to Firmware.
+> - *AMS Integration* shipped as `chip-design-ams` (19th plugin). It owns analog IP qualification
+>   (PLLs, ADCs, LDOs, SerDes), Verilog-A / SystemVerilog-RNM behavioral modeling, mixed-signal
+>   co-simulation, analog peripheral firmware handoff, and AMS sign-off, deferring full transistor-level
+>   analog design closure to human analog designers, SoC bus assembly to SoC Integration, and board
+>   BSP/RTOS drivers to Firmware.
 
 | Domain | Rationale | Key tools |
 |--------|-----------|-----------|
 | ~~**Power Intent / UPF**~~ ✓ DONE | Shipped as `chip-design-power-intent` (17th plugin). | Synopsys VC LP / VCS NLP / MVSIM, Cadence Conformal LP / Xcelium PA, Questa PA |
 | ~~**Silicon Validation / Debug**~~ ✓ DONE | Shipped as `chip-design-silicon-val` (18th plugin). | Teradyne UltraFLEX, Advantest V93000, Tessent/TetraMAX/Modus Diagnosis, OpenOCD/PyVISA |
+| ~~**AMS Integration**~~ ✓ DONE | Shipped as `chip-design-ams` (19th plugin). | ngspice, Xyce, Xschem, Spectre (behavioral model generation & co-sim only) |
 | **Package & Chiplet / 2.5D-3D** | Die-to-die interface definition (UCIe, HBM), bump/RDL floorplanning, package-level SI/PI analysis. Distinct from chip-level PD. | Cadence Sigrity, Synopsys 3DIC Compiler, open-source: KiCad |
 | **Security / Hardware Roots-of-Trust** | Side-channel analysis (power/EM), fault injection modelling, secure boot ROM design, PUF integration. Cross-cuts RTL and firmware but warrants its own specialist agent. | ChipWhisperer, SideChannelMarvels, Synopsys DesignWare Security |
 | **NoC / Interconnect Design** | Network-on-Chip topology exploration, latency/bandwidth modelling, flit-level simulation. Currently assumed inside SoC integration but deep enough for a dedicated agent. | gem5 (network mode), Noxim, open-source: OpenSoC Fabric |
 | **Emulation Platform (ZeBu/Palladium)** | Hardware emulation bringup (Synopsys ZeBu, Cadence Palladium) is distinct from FPGA prototyping — different partitioning problem, transaction-based interfaces, and tool flow. | Synopsys ZeBu, Cadence Palladium, Mentor Veloce |
-| **AMS Integration** | Qualifying analog IP blocks (PLLs, ADCs, LDOs, SerDes), generating behavioral/Verilog-A models for digital co-simulation, and guiding analog peripheral firmware bring-up. Scoped as an *integration* agent rather than a full analog design agent (full analog closure requires human waveform review and is not automatable end-to-end). | ngspice, Xyce, Xschem, Spectre (behavioral model generation only) |
 
-**Recommended priority:** AMS Integration is the highest-value remaining addition for SoC flows
-that pull in analog IP, followed by Security/Hardware RoT and Package/Chiplet. The remaining
-domains are longer-term additions.
+**Recommended priority:** Security/Hardware RoT and Package/Chiplet are the highest-value remaining
+additions. The remaining domains are longer-term additions.
 
 ## 13. Domain Breakdown: Sub-Agent Specialisation
 

@@ -144,8 +144,8 @@ jobs:
           # Agents and marketplace entries must be 1:1 (one orchestrator per plugin).
           # Skills may exceed plugins — a plugin can register more than one skill file
           # (e.g. chip-design-infrastructure registers both 'infrastructure' and 'memory-keeper').
-          assert agent_count == mp_count == 18, \
-              f"Count mismatch — expected 18 agents and 18 marketplace entries: agents={agent_count}, marketplace={mp_count}"
+          assert agent_count == mp_count == 19, \
+              f"Count mismatch — expected 19 agents and 19 marketplace entries: agents={agent_count}, marketplace={mp_count}"
           assert skill_count >= mp_count, \
               f"Fewer skills than plugins — each plugin must have at least one skill: skills={skill_count}, plugins={mp_count}"
           print("Count check PASSED")
@@ -220,15 +220,15 @@ jobs:
               errors.append(f"Missing: {applyto_path}")
           else:
               applyto = json.load(open(applyto_path))
-              if len(applyto) != 18:
-                  errors.append(f"{applyto_path}: expected 18 domains, got {len(applyto)}")
+              if len(applyto) != 19:
+                  errors.append(f"{applyto_path}: expected 19 domains, got {len(applyto)}")
               missing = sorted(expected_domains - set(applyto))
               unexpected = sorted(set(applyto) - expected_domains)
               if missing:
                   errors.append(f"{applyto_path}: missing domain key(s): {missing}")
               if unexpected:
                   errors.append(f"{applyto_path}: unknown domain key(s): {unexpected}")
-              if not missing and not unexpected and len(applyto) == 18:
+              if not missing and not unexpected and len(applyto) == 19:
                   print(f"OK: {applyto_path} — {len(applyto)} domains, keys match plugins/")
 
           # copilot-instructions.md must exist

@@ -1,7 +1,7 @@
 # digital-chip-design-agents
 
 > Claude Code marketplace plugin — full digital chip design pipeline.  
-> 18 plugins · 19 skill files · 16 chip-design domains + infrastructure + pipeline orchestrator · closed-loop multi-servicer feedback.
+> 19 plugins · 20 skill files · 17 chip-design domains + infrastructure + pipeline orchestrator · closed-loop multi-servicer feedback.
 
 [![Validate](https://github.com/hdl-tools/digital-chip-design-agents/actions/workflows/validate.yml/badge.svg)](https://github.com/hdl-tools/digital-chip-design-agents/actions/workflows/validate.yml)
 
@@ -11,8 +11,8 @@
 
 | | | |
 |:---:|:---:|:---:|
-| **18** plugins | **18** orchestrator agents | **19** skills |
-| **16** chip-design domains | **12** failure classes | **3** recovery strategies |
+| **19** plugins | **19** orchestrator agents | **20** skills |
+| **17** chip-design domains | **12** failure classes | **3** recovery strategies |
 | **1** shared `design_state.json` | **2**-tier persistent memory | **5** supported AI assistants |
 
 ```mermaid
@@ -20,7 +20,7 @@ pie showData
     title Plugins by pipeline phase
     "Front end (architecture, RTL, HLS, verification, formal)" : 5
     "Implementation (synthesis, DFT, STA, PD, power-intent)" : 5
-    "Integration and memory IP (SoC, memory-ip)" : 2
+    "Integration, memory IP and AMS (SoC, memory-ip, ams)" : 3
     "Software, prototyping and silicon val (compiler, firmware, FPGA, silicon-val)" : 4
     "Support (infrastructure, pipeline meta)" : 2
 ```
@@ -53,7 +53,7 @@ For the install script, selective marketplace install, other AI assistants
 
 ## The Pipeline
 
-The 16 design domains connect into one spec→tape-out→post-silicon pipeline. Infrastructure prepares the
+The 17 design domains connect into one spec→tape-out→post-silicon pipeline. Infrastructure prepares the
 tools first. The pipeline orchestrator closes the loops between domains: verification, formal, and STA
 back to RTL/synthesis/PD/power-intent, and timing or area problems back to architecture.
 
@@ -125,6 +125,7 @@ packages.
 | `chip-design-memory-ip` | Memory IP Design | Select SRAM/RF/ROM macros, architect banking & ECC, allocate repair, qualify views |
 | `chip-design-power-intent` | Power Intent / UPF | Author IEEE 1801 UPF domains, PST, isolation/level-shifter/retention strategies, static LP checks & PA sim |
 | `chip-design-silicon-val` | Silicon Validation / Debug | Lab/ATE bring-up, STIL/WGL pattern correlation, PVT shmoo characterization, scan-dump triage & sign-off |
+| `chip-design-ams` | AMS Integration | Qualify analog IP blocks (PLL/ADC/LDO/SerDes), generate behavioral/Verilog-A/RNM models, run mixed-signal co-sim & peripheral firmware handoff |
 | `chip-design-compiler` | Compiler Toolchain | Build LLVM/GCC backend, assembler, linker, runtime for custom ISA |
 | `chip-design-firmware` | Embedded Firmware | BSP, HAL drivers, RTOS integration, firmware validation |
 | `chip-design-fpga` | FPGA Emulation | Port ASIC to FPGA, bring up hardware, validate SW on prototype |

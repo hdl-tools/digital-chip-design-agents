@@ -103,6 +103,7 @@ Valid domain names match the subdirectories under `memory/`:
 | `memory-ip` | `memory/memory-ip/experiences.jsonl` |
 | `power-intent` | `memory/power-intent/experiences.jsonl` |
 | `silicon-val` | `memory/silicon-val/experiences.jsonl` |
+| `ams` | `memory/ams/experiences.jsonl` |
 | `meta` | `memory/meta/experiences.jsonl` (pipeline-orchestrator) |
 | `pd` | `memory/pd/experiences.jsonl` |
 | `rtl-design` | `memory/rtl-design/experiences.jsonl` |

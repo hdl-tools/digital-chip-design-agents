@@ -1913,7 +1913,7 @@ def _memory_root_paragraph(path: Path) -> str:
 
 def test_memory_root_paragraph_is_identical_in_every_orchestrator():
     """The paragraph is not a synced shared block, so pin the copies together here."""
-    assert len(ORCHESTRATORS) == 18
+    assert len(ORCHESTRATORS) == 19
     paragraphs = {_rel(p): _memory_root_paragraph(p) for p in ORCHESTRATORS}
     assert len(set(paragraphs.values())) == 1, sorted(paragraphs)
 
@@ -2005,7 +2005,7 @@ DOMAIN_SKILLS_WITH_MEM = [p for p in SKILL_FILES if "## Pre-run Context" in _rea
 
 def test_domain_skills_carry_the_same_resolver_lookup_as_the_orchestrators():
     """Non-Claude installs inline only the skills, so each must carry the lookup itself."""
-    assert len(DOMAIN_SKILLS_WITH_MEM) == 16
+    assert len(DOMAIN_SKILLS_WITH_MEM) == 17
     snippet = _resolver_snippet()
     rules = _flat(_memory_root_paragraph(ORCHESTRATORS[0]))
     rules = rules[rules.index("`<MEM>` is the single line on stdout"):rules.index(" See the")]
@@ -2774,7 +2774,7 @@ def test_pd_thresholds_scale_with_the_clock_and_cover_cts_and_congestion():
 
 DOMAIN_AGENTS = [p for p in AGENT_FILES if p.parent.parent.name != "meta"]
 OWN_DOMAIN_KEY = {
-    "architecture": "architecture", "compiler": "compiler", "dft": "dft",
+    "ams": "ams", "architecture": "architecture", "compiler": "compiler", "dft": "dft",
     "firmware": "firmware", "formal": "verification_status", "fpga": "fpga",
     "hls": "hls", "infrastructure": "environment", "memory-ip": "memory_ip",
     "pd": "pd", "power-intent": "power_intent", "rtl-design": "rtl",
@@ -2990,7 +2990,7 @@ def test_pipeline_doc_stage_table_matches_agents():
         for cells in [line.split("|")]
     }
     domain_agents = [a for a in AGENT_FILES if a.parent.parent.name != "meta"]
-    assert len(domain_agents) == 17
+    assert len(domain_agents) == 18
     missing = [_rel(a) for a in domain_agents if _stage_line(a) not in rows]
     assert not missing, f"docs/PIPELINE.md stage table is out of date for: {missing}"
     assert len(rows) == len(domain_agents), "docs/PIPELINE.md lists a stage sequence no agent has"
@@ -3009,7 +3009,7 @@ def test_every_manifest_carries_the_package_version():
     assert result.returncode == 0, result.stdout + result.stderr
     package = json.loads((REPO_ROOT / "package.json").read_text())["version"]
     plugins = sorted(REPO_ROOT.glob("plugins/*/.claude-plugin/plugin.json"))
-    assert len(plugins) == 18
+    assert len(plugins) == 19
     assert {json.loads(p.read_text())["version"] for p in plugins} == {package}
 
 
@@ -3450,8 +3450,9 @@ def test_power_intent_review_fixes():
     master_index = _read(REPO_ROOT / "docs" / "MASTER_INDEX.md")
     assert "chip-design-power-intent" in master_index
     assert "chip-design-silicon-val" in master_index
-    assert "18 Orchestrators" in master_index
-    assert "19 Skill Files" in master_index
+    assert "chip-design-ams" in master_index
+    assert "19 Orchestrators" in master_index
+    assert "20 Skill Files" in master_index
 
 
 # ── Item 12: Silicon Validation / Debug Plugin (chip-design-silicon-val) ─────
@@ -3494,7 +3495,7 @@ def test_silicon_val_plugin_contract():
 def test_silicon_val_review_fixes():
     """Verify Important final-review findings:
     (1) silicon-val-orchestrator Loop-Back Rules never loop back on `input_setup` (only escalate);
-    (2) README.md header/At a Glance/pipeline counts match 18 plugins / 19 skills / 16 domains."""
+    (2) README.md header/At a Glance/pipeline counts match 19 plugins / 20 skills / 17 domains."""
     orch = _read(REPO_ROOT / "plugins" / "silicon-val" / "agents" / "silicon-val-orchestrator.md")
     loop_back = orch.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
     for line in loop_back.splitlines():
@@ -3502,8 +3503,49 @@ def test_silicon_val_review_fixes():
             assert "escalate" in line, f"input_setup must escalate, not loop back: {line}"
 
     readme = _read(REPO_ROOT / "README.md")
-    assert "18 plugins · 19 skill files · 16 chip-design domains" in readme
-    assert "**18** plugins | **18** orchestrator agents | **19** skills" in readme
-    assert "**16** chip-design domains" in readme
-    assert "The 16 design domains" in readme
+    assert "19 plugins · 20 skill files · 17 chip-design domains" in readme
+    assert "**19** plugins | **19** orchestrator agents | **20** skills" in readme
+    assert "**17** chip-design domains" in readme
+    assert "The 17 design domains" in readme
+
+
+# ── Item 12: AMS Integration Plugin (chip-design-ams) ────────────────────────
+
+def test_ams_plugin_contract():
+    """chip-design-ams ships plugin.json, 5-stage ams-integration SKILL.md, and
+    ams-orchestrator.md with honest AMS fallback, escalate-only input_setup, and no unwired fix_request."""
+    manifest = json.loads(_read(REPO_ROOT / "plugins" / "ams" / ".claude-plugin" / "plugin.json"))
+    assert manifest["name"] == "chip-design-ams"
+    assert manifest["version"] == json.loads(_read(REPO_ROOT / "package.json"))["version"]
+
+    skill = _read(REPO_ROOT / "plugins" / "ams" / "skills" / "ams-integration" / "SKILL.md")
+    for heading in (
+        "## Purpose",
+        "## Stage: analog_ip_qualification",
+        "## Stage: behavioral_modeling",
+        "## Stage: mixed_signal_cosim",
+        "## Stage: peripheral_fw_handoff",
+        "## Stage: ams_signoff",
+        "### Domain Rules",
+        "### QoR Metrics to Evaluate",
+        "### Common Issues & Fixes",
+        "### Output Required",
+    ):
+        assert heading in skill, f"ams-integration SKILL.md missing {heading}"
+    assert "constraints.objective" in skill and "constraint_gap" in skill
+    assert "not checked" in skill.lower()
+
+    orch = _read(REPO_ROOT / "plugins" / "ams" / "agents" / "ams-orchestrator.md")
+    assert "chip-design-ams:ams-integration" in orch
+    assert (
+        "analog_ip_qualification → behavioral_modeling → mixed_signal_cosim → peripheral_fw_handoff → ams_signoff"
+        in orch
+    )
+    assert '"ams"' in orch
+    assert '"supersedes": null' in orch
+    assert "open `fix_request`" not in orch
+    loop_back = orch.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
+    for line in loop_back.splitlines():
+        if "`input_setup`" in line or "`tool_missing`" in line:
+            assert "escalate" in line, f"must escalate, not loop back: {line}"
 
