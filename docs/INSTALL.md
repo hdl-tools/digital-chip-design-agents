@@ -55,7 +55,7 @@ cd digital-chip-design-agents
 .\install.ps1
 ```
 
-Restart Claude Code after running — all 17 skills and 16 agents will be active.
+Restart Claude Code after running — all 20 skills and 19 agents will be active.
 
 ## Option C — Marketplace (selective install)
 
@@ -91,6 +91,9 @@ pipeline-orchestrator to route fix requests and architecture refinements between
 /plugin install chip-design-pd@digital-chip-design-agents
 /plugin install chip-design-soc@digital-chip-design-agents
 /plugin install chip-design-memory-ip@digital-chip-design-agents
+/plugin install chip-design-power-intent@digital-chip-design-agents
+/plugin install chip-design-silicon-val@digital-chip-design-agents
+/plugin install chip-design-ams@digital-chip-design-agents
 /plugin install chip-design-compiler@digital-chip-design-agents
 /plugin install chip-design-firmware@digital-chip-design-agents
 /plugin install chip-design-fpga@digital-chip-design-agents

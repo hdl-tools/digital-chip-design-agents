@@ -1,7 +1,7 @@
 # Orchestrator Flows & End-to-End Pipeline
 
 This page describes how the domain orchestrators sequence their stages and how
-the 14 design domains connect into a full chip design pipeline. For the complete
+the 17 design domains connect into a full chip design pipeline. For the complete
 per-domain flow detail, see [`MASTER_INDEX.md`](MASTER_INDEX.md).
 
 ## Orchestrator Flows
@@ -31,7 +31,7 @@ flowchart LR
     C -- "escalate class,<br/>or cap reached" --> E[/Escalate to you/]
 ```
 
-All 14 domain orchestrators follow the same pattern with domain-specific stages
+All 18 domain orchestrators follow the same pattern with domain-specific stages
 and criteria. `tests/test_agent_contract.py` checks this table against the agent files.
 
 | Domain | Stage sequence |
