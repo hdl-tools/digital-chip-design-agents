@@ -52,6 +52,7 @@ from collections import defaultdict
 from pathlib import Path
 
 VALID_DOMAINS = [
+    "ams",
     "architecture",
     "compiler",
     "dft",
@@ -77,6 +78,7 @@ _ALL_KEY = "__all__"
 
 # Numeric metric fields per domain
 NUMERIC_METRICS: dict[str, list[str]] = {
+    "ams": ["analog_blocks_qualified", "view_qa_errors", "model_correlation_err_pct", "cosim_pass_rate_pct", "open_ams_issues"],
     "architecture": ["estimated_mhz", "estimated_area_um2", "ppa_score", "edap_pj_ns_mm2"],
     "compiler": ["regression_pass_rate"],
     "dft": ["scan_coverage_pct", "atpg_fault_coverage_pct"],
@@ -108,7 +110,8 @@ HIGHER_IS_BETTER = {
     "proved", "ip_blocks_integrated", "functional_coverage_pct",
     "ii_achieved", "timing_met", "abi_compliant", "simulation_pass",
     "synth_check_pass", "build_pass", "projected_repair_yield_pct",
-    "pa_sim_pass_rate_pct", "ate_pattern_pass_pct", "ppa_score",
+    "pa_sim_pass_rate_pct", "ate_pattern_pass_pct",
+    "analog_blocks_qualified", "cosim_pass_rate_pct", "ppa_score",
     # Timing slack: 0 = clean, negative = violation; closer to 0 is better
     "wns_ns", "setup_wns_ns", "hold_wns_ns", "tns_ns",
 }

@@ -62,9 +62,9 @@ SEED_ROOT = REPO_ROOT / "memory"
 # pipeline). Used to recognise a project-local memory/ tree, so an unrelated
 # memory/ directory in a design project is not mistaken for agent memory.
 DOMAINS = (
-    "architecture", "compiler", "dft", "firmware", "formal", "fpga", "hls",
-    "infrastructure", "memory-ip", "meta", "pd", "power-intent", "rtl-design",
-    "silicon-val", "soc", "sta", "synthesis", "verification",
+    "ams", "architecture", "compiler", "dft", "firmware", "formal", "fpga",
+    "hls", "infrastructure", "memory-ip", "meta", "pd", "power-intent",
+    "rtl-design", "silicon-val", "soc", "sta", "synthesis", "verification",
 )
 RUNTIME_FILES = ("experiences.jsonl", "run_state.md")
 

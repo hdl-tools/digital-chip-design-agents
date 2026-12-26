@@ -490,3 +490,12 @@ def test_silicon_val_domain_registered(qor_trends):
     assert "ate_pattern_pass_pct" in qor_trends.HIGHER_IS_BETTER
     assert "fmax_mhz" in qor_trends.HIGHER_IS_BETTER
 
+
+def test_ams_domain_registered(qor_trends):
+    assert "ams" in qor_trends.VALID_DOMAINS
+    assert "ams" in qor_trends.NUMERIC_METRICS
+    for metric in ("analog_blocks_qualified", "view_qa_errors", "model_correlation_err_pct", "cosim_pass_rate_pct", "open_ams_issues"):
+        assert metric in qor_trends.NUMERIC_METRICS["ams"]
+    assert "analog_blocks_qualified" in qor_trends.HIGHER_IS_BETTER
+    assert "cosim_pass_rate_pct" in qor_trends.HIGHER_IS_BETTER
+
