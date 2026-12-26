@@ -473,3 +473,10 @@ def test_cli_metric_filter_still_annotates_tradeoff_without_extra_ppa_row(tmp_pa
     assert len(data_rows) == 1
     assert data_rows[0].lstrip().startswith("area_um2")
 
+
+def test_power_intent_domain_registered(qor_trends):
+    assert "power-intent" in qor_trends.VALID_DOMAINS
+    assert "power-intent" in qor_trends.NUMERIC_METRICS
+    for metric in ("power_domains", "static_lp_errors", "missing_iso_count", "missing_ls_count", "pa_sim_pass_rate_pct"):
+        assert metric in qor_trends.NUMERIC_METRICS["power-intent"]
+    assert "pa_sim_pass_rate_pct" in qor_trends.HIGHER_IS_BETTER
