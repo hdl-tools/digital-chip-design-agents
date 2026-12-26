@@ -1,0 +1,93 @@
+{
+  "format_version": "1.5",
+  "design_name": "example_mac_unit",
+  "created_at": "2026-12-26T07:00:00Z",
+  "updated_at": "2026-12-26T07:30:00Z",
+  "cross_domain_iteration_count": 1,
+  "pipeline_session_id": "ps_20261226_070000",
+  "pipeline_config": {
+    "max_cross_domain_iterations": 3
+  },
+  "pending_approval": null,
+  "fix_requests": [
+    {
+      "id": "fr_ps_20261226_070000_20261226_070500_001",
+      "created_at": "2026-12-26T07:05:00Z",
+      "updated_at": "2026-12-26T07:25:00Z",
+      "created_by": "sta-orchestrator",
+      "route_to": "synthesis",
+      "failure_class": "power_area",
+      "retry_strategy": "refine",
+      "test_name": "multi_corner_tt_1p0v_25c",
+      "property_or_assertion": null,
+      "seed": null,
+      "waveform_path": null,
+      "log_path": "sta/reports/synth_reopt_001.rpt",
+      "suspected_rtl": {
+        "module": "mac_unit",
+        "signal": "mul_out",
+        "file": null,
+        "line_range": [0, 0],
+        "basis": "traced"
+      },
+      "summary": "Excessive LVT usage on non-critical multiplier cone violates power ceiling; re-synthesize with HVT preference",
+      "expected_behavior": "power_mw <= 12.0 and setup_wns_ns >= 0.0",
+      "observed_behavior": "power_mw = 14.2 mW due to unconstrained LVT cells in mul_out cone",
+      "session_id": "ps_20261226_070000",
+      "status": "fixed",
+      "rtl_response": null,
+      "servicer_response": {
+        "fixed_at": "2026-12-26T07:25:00Z",
+        "diff_summary": "Re-synthesized mul_out cone with HVT default and tightened max_dynamic_power; power_mw=10.8 mW, WNS=+0.05 ns, LEC equivalent (0 unmatched/non-equiv/aborted).",
+        "files_changed": ["synth/results/mac_unit_mapped.v", "synth/constraints/mac_unit.sdc"],
+        "commit_ref": null
+      },
+      "history": [
+        {
+          "timestamp": "2026-12-26T07:05:00Z",
+          "agent": "sta-orchestrator",
+          "from_status": null,
+          "to_status": "open",
+          "note": "Synthesis power/constraint re-optimization requested"
+        },
+        {
+          "timestamp": "2026-12-26T07:10:00Z",
+          "agent": "synthesis-orchestrator",
+          "from_status": "open",
+          "to_status": "claimed",
+          "note": "Claimed by pipeline-orchestrator dispatch #1"
+        },
+        {
+          "timestamp": "2026-12-26T07:25:00Z",
+          "agent": "synthesis-orchestrator",
+          "from_status": "claimed",
+          "to_status": "fixed",
+          "note": "Re-synthesized with HVT preference; LEC and timing clean"
+        }
+      ]
+    }
+  ],
+  "sta": {
+    "setup_wns_ns": 0.05,
+    "hold_wns_ns": 0.04,
+    "tns_ns": 0.0,
+    "corners_passed": ["ss_0p9v_125c", "ff_1p1v_m40c"],
+    "engine": "sta",
+    "power_mw": 10.8,
+    "signoff": true
+  },
+  "history": [
+    {
+      "timestamp": "2026-12-26T07:30:00Z",
+      "agent": "sta-orchestrator",
+      "stage": "sta_signoff",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "STA signoff clean after synthesis fix fr_ps_20261226_070000_20261226_070500_001",
+      "constraint_ref": "power.power_mw"
+    }
+  ]
+}

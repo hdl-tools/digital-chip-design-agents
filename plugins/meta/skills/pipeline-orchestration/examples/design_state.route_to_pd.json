@@ -1,0 +1,141 @@
+{
+  "format_version": "1.5",
+  "design_name": "example_mac_unit",
+  "created_at": "2026-12-26T06:00:00Z",
+  "updated_at": "2026-12-26T06:45:00Z",
+  "cross_domain_iteration_count": 1,
+  "pipeline_session_id": "ps_20261226_060000",
+  "pipeline_config": {
+    "max_cross_domain_iterations": 3
+  },
+  "pending_approval": null,
+  "fix_requests": [
+    {
+      "id": "fr_ps_20261226_060000_20261226_061000_001",
+      "created_at": "2026-12-26T06:10:00Z",
+      "updated_at": "2026-12-26T06:30:00Z",
+      "created_by": "sta-orchestrator",
+      "route_to": "pd",
+      "failure_class": "timing",
+      "retry_strategy": "refine",
+      "test_name": "multi_corner_ss_0p9v_125c",
+      "property_or_assertion": null,
+      "seed": null,
+      "waveform_path": null,
+      "log_path": "sta/reports/eco_list_001.tcl",
+      "suspected_rtl": {
+        "module": "mac_unit",
+        "signal": "acc_reg[15]",
+        "file": null,
+        "line_range": [0, 0],
+        "basis": "traced"
+      },
+      "summary": "Setup WNS -0.18 ns on acc_reg[15] path at ss_0p9v_125c; 6-cell VT swap and buffer insertion ECO ready",
+      "expected_behavior": "setup_wns_ns >= 0.0 and hold_wns_ns >= 0.0 at all corners",
+      "observed_behavior": "setup_wns_ns = -0.18 ns on U_MAC/acc_reg_15_/D",
+      "session_id": "ps_20261226_060000",
+      "status": "fixed",
+      "rtl_response": null,
+      "servicer_response": {
+        "fixed_at": "2026-12-26T06:30:00Z",
+        "diff_summary": "Applied 6-cell ECO (0.3% cells), incremental route + RC extraction clean; DRC=0, LVS=0, post-ECO LEC equivalent.",
+        "files_changed": ["pd/results/mac_unit_eco1.def", "pd/results/mac_unit_eco1.v", "pd/results/mac_unit_eco1.spef"],
+        "commit_ref": null
+      },
+      "history": [
+        {
+          "timestamp": "2026-12-26T06:10:00Z",
+          "agent": "sta-orchestrator",
+          "from_status": null,
+          "to_status": "open",
+          "note": "ECO list ready for PD execution"
+        },
+        {
+          "timestamp": "2026-12-26T06:15:00Z",
+          "agent": "physical-design-orchestrator",
+          "from_status": "open",
+          "to_status": "claimed",
+          "note": "Claimed by pipeline-orchestrator dispatch #1"
+        },
+        {
+          "timestamp": "2026-12-26T06:30:00Z",
+          "agent": "physical-design-orchestrator",
+          "from_status": "claimed",
+          "to_status": "fixed",
+          "note": "ECO applied, extracted, DRC/LVS/LEC clean"
+        }
+      ]
+    },
+    {
+      "id": "fr_ps_20261226_060000_20261226_064000_002",
+      "created_at": "2026-12-26T06:40:00Z",
+      "updated_at": "2026-12-26T06:40:00Z",
+      "created_by": "sta-orchestrator",
+      "route_to": "pd",
+      "failure_class": "timing",
+      "retry_strategy": "refine",
+      "test_name": "multi_corner_ff_1p1v_m40c",
+      "property_or_assertion": null,
+      "seed": null,
+      "waveform_path": null,
+      "log_path": "sta/reports/eco_list_002.tcl",
+      "suspected_rtl": {
+        "module": "mac_unit",
+        "signal": "pipe_reg[3]",
+        "file": null,
+        "line_range": [0, 0],
+        "basis": "traced"
+      },
+      "summary": "Hold WNS -0.04 ns on pipe_reg[3] at ff_1p1v_m40c; 2-buffer hold ECO ready",
+      "expected_behavior": "hold_wns_ns >= 0.0 at all corners",
+      "observed_behavior": "hold_wns_ns = -0.04 ns on U_MAC/pipe_reg_3_/D",
+      "session_id": "ps_20261226_060000",
+      "status": "open",
+      "rtl_response": null,
+      "servicer_response": null,
+      "history": [
+        {
+          "timestamp": "2026-12-26T06:40:00Z",
+          "agent": "sta-orchestrator",
+          "from_status": null,
+          "to_status": "open",
+          "note": "Hold ECO list ready for PD execution"
+        }
+      ]
+    }
+  ],
+  "sta": {
+    "setup_wns_ns": 0.02,
+    "hold_wns_ns": -0.04,
+    "tns_ns": -0.04,
+    "corners_passed": ["ss_0p9v_125c"],
+    "engine": "sta",
+    "signoff": false
+  },
+  "history": [
+    {
+      "timestamp": "2026-12-26T06:10:00Z",
+      "agent": "sta-orchestrator",
+      "stage": "eco_guidance",
+      "decision": "escalate",
+      "confidence": "high",
+      "failure_class": "timing",
+      "retry_strategy": "refine",
+      "suggested_next_step": "escalate",
+      "reason": "timing: ECO list ready for PD execution (fr_ps_20261226_060000_20261226_061000_001)",
+      "constraint_ref": "timing.wns_ns_target"
+    },
+    {
+      "timestamp": "2026-12-26T06:30:00Z",
+      "agent": "physical-design-orchestrator",
+      "stage": "extraction",
+      "decision": "proceed",
+      "confidence": "high",
+      "failure_class": "none",
+      "retry_strategy": "none",
+      "suggested_next_step": "proceed",
+      "reason": "Applied PD ECO for fr_ps_20261226_060000_20261226_061000_001; DRC/LVS/LEC clean",
+      "constraint_ref": "timing.wns_ns_target"
+    }
+  ]
+}

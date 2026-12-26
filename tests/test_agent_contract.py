@@ -3300,3 +3300,42 @@ def test_ppa_objective_supporting_or_untouched_non_ppa_skills(domain):
             f"{_rel(path)}: non-PPA skill unexpectedly mentions constraints.objective"
         )
 
+
+# ── Item 14: Multi-Servicer Fix Dispatch (route_to) ──────────────────────────
+
+def test_fix_request_route_to_schema_contract():
+    """$defs.fixRequest constrains route_to to implemented servicers, accepts timing/power/drc
+    failure classes, defines servicer_response, and stays backward-compatible with legacy RTL
+    fix_requests that omit route_to and servicer_response."""
+    schema = json.loads(_read(SCHEMA))
+    fr = schema["$defs"]["fixRequest"]
+    props = fr["properties"]
+    assert props["route_to"].get("enum") == ["rtl-design", "synthesis", "pd"]
+    assert {"timing", "power_area", "drc_lvs"}.issubset(set(props["failure_class"]["enum"]))
+    assert "servicer_response" in props
+    legacy = json.loads(_read(EXAMPLES / "design_state.fix_request.json"))
+    assert not list(_validator().iter_errors(legacy)), "legacy fix_request fixture must remain valid"
+
+
+@pytest.mark.parametrize("name", [
+    "design_state.route_to_pd.json",
+    "design_state.route_to_synthesis.json",
+])
+def test_route_to_positive_examples_validate(name):
+    state = json.loads(_read(EXAMPLES / name))
+    errors = list(_validator().iter_errors(state))
+    assert not errors, f"{name}: {[e.message for e in errors]}"
+
+
+@pytest.mark.parametrize("name,expected_substr", [
+    ("design_state.bad_route_to.json", "unknown-domain"),
+    ("design_state.fixed_non_rtl_without_servicer_response.json", "is not of type 'object'"),
+])
+def test_route_to_negative_examples_rejected(name, expected_substr):
+    state = json.loads(_read(EXAMPLES / "invalid" / name))
+    errors = list(_validator().iter_errors(state))
+    assert errors, f"{name}: expected schema rejection but validated cleanly"
+    assert any(expected_substr in e.message for e in errors), (
+        f"{name}: expected {expected_substr!r} in {[e.message for e in errors]}"
+    )
+
