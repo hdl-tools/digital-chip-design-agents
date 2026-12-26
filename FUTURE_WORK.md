@@ -363,46 +363,33 @@ outweighs benefit at current agent count.
 **Prerequisite for all splits:** item 5 (central design state) must be implemented first
 so sub-agents can share artefacts without dropping data at boundaries.
 
-## 14. Multi-Servicer Fix Dispatch (`route_to`)
+## ~~14. Multi-Servicer Fix Dispatch (`route_to`)~~ ✓ DONE
 
-The pipeline-orchestrator's `dispatch_to_producer` currently always spawns a single
-producer — the RTL orchestrator (`plugins/meta/agents/pipeline-orchestrator.md`,
-`dispatch_to_producer` step). This is correct today because RTL is the only
-fix-servicer domain: every open `fix_request` is a DUT/formal bug routed back to RTL,
-and re-validation is already routed to the originator via `fix_request.created_by`
-(`verification-orchestrator` | `formal-orchestrator`).
+**Status:** Shipped — `docs/design_state.schema.json`, `plugins/meta/agents/pipeline-orchestrator.md`,
+`plugins/meta/skills/pipeline-orchestration/SKILL.md`, `plugins/sta/agents/sta-orchestrator.md`,
+`plugins/pd/agents/physical-design-orchestrator.md`, and `plugins/synthesis/agents/synthesis-orchestrator.md`.
 
-A machine-readable `route_to` field is **already reserved** in the schema as an optional,
-forward-compatible hint (default servicer `rtl-design`) — see
-`docs/design_state.schema.json` (`$defs.fixRequest.route_to`) and
-`plugins/meta/skills/pipeline-orchestration/SKILL.md` § fix_request Schema. The field is
-documented but **not yet consumed** by any dispatch logic, so no schema migration is
-required when this lands.
-
-The sibling `analog-chip-design-agents` repo already implements the full pattern: its
-pipeline-orchestrator reads `route_to` and dispatches an open fix to one of several
-servicer domains (`circuit-design` | `behavioral-modeling` | `custom-layout` |
-`em-modeling`), then re-validates via the `created_by` originator. That implementation is
-the reference template for digital.
-
-**When to implement:** once digital gains additional fix-servicer domains — i.e. domains
-that can *resolve* a fix rather than only *detect* one. Plausible producers beyond RTL
-include synthesis (constraint/UPF fixes), PD (DRC/LVS/floorplan fixes), or the new
-domains in item 12. Until then, multi-target dispatch would be scaffolding with no
-targets to route to.
-
-**Work when it lands:**
-- Teach `dispatch_to_producer` to read `fix_request.route_to` and spawn the named servicer
-  orchestrator (default `rtl-design` when absent), mirroring analog's routing table.
-- Constrain `route_to` to an enum in `docs/design_state.schema.json` once the servicer set
-  is fixed (it is an unconstrained optional string today).
-- Have detectors (`verification`/`formal`/future producers) set `route_to` when the fix
-  belongs to a non-RTL domain; default-absent continues to mean RTL.
-- Add positive/negative fixtures exercising each `route_to` target and extend
-  `validate.yml`'s schema check accordingly.
-
-**Prerequisite:** item 12 and/or item 13 (additional fix-servicer domains must exist);
-item 5 (central design state) for the cross-domain handoff.
+- **Schema (`format_version: "1.5"`, backward-compatible):** `$defs.fixRequest.route_to` is
+  constrained to `["rtl-design", "synthesis", "pd"]` (absent defaults to `"rtl-design"`),
+  `failure_class` adds `"timing" | "power_area" | "drc_lvs"`, and optional `servicer_response`
+  captures non-RTL closure (`fixed_at`, `diff_summary`, `files_changed`, `commit_ref`) with a
+  conditional `allOf` guard requiring non-null `servicer_response` when `status == "fixed"` and
+  `route_to ∈ {"synthesis", "pd"}`.
+- **Pipeline dispatch & re-verification:** `dispatch_to_producer` routes `rtl-design` (or absent)
+  → `chip-design-rtl:rtl-design-orchestrator`, `synthesis` →
+  `chip-design-synthesis:synthesis-orchestrator`, and `pd` →
+  `chip-design-pd:physical-design-orchestrator`; `await_completion` validates `rtl_response` or
+  `servicer_response`; `re_verify` routes back to `created_by` (`verification-orchestrator`,
+  `formal-orchestrator`, or `sta-orchestrator`); `check_iteration_cap` checks `sta.signoff=true`.
+- **Live non-RTL paths:** `sta-orchestrator` emits `fix_request`s with `route_to: "pd"` (ECO
+  batches ≤ 2% cells) and `route_to: "synthesis"` (synthesis/SDC-fixable timing/power gaps) and
+  re-verifies on post-ECO/post-resynthesis artifacts; `physical-design-orchestrator` and
+  `synthesis-orchestrator` implement fix-request-servicing mode closing via `servicer_response`.
+- **Fixtures & tests:** Positive (`design_state.route_to_pd.json`, `design_state.route_to_synthesis.json`)
+  and negative (`design_state.bad_route_to.json`,
+  `design_state.fixed_non_rtl_without_servicer_response.json`) fixtures plus contract tests in
+  `tests/test_agent_contract.py`. Additional servicers (e.g., UPF/new domains in item 12) can
+  extend the `route_to` enum and dispatch table when added.
 
 ## 15. Feasibility-First PPA Objective, Deterministic Scoring & Autonomous DSE
 
