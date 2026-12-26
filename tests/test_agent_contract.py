@@ -1913,7 +1913,7 @@ def _memory_root_paragraph(path: Path) -> str:
 
 def test_memory_root_paragraph_is_identical_in_every_orchestrator():
     """The paragraph is not a synced shared block, so pin the copies together here."""
-    assert len(ORCHESTRATORS) == 18
+    assert len(ORCHESTRATORS) == 19
     paragraphs = {_rel(p): _memory_root_paragraph(p) for p in ORCHESTRATORS}
     assert len(set(paragraphs.values())) == 1, sorted(paragraphs)
 
@@ -2005,7 +2005,7 @@ DOMAIN_SKILLS_WITH_MEM = [p for p in SKILL_FILES if "## Pre-run Context" in _rea
 
 def test_domain_skills_carry_the_same_resolver_lookup_as_the_orchestrators():
     """Non-Claude installs inline only the skills, so each must carry the lookup itself."""
-    assert len(DOMAIN_SKILLS_WITH_MEM) == 16
+    assert len(DOMAIN_SKILLS_WITH_MEM) == 17
     snippet = _resolver_snippet()
     rules = _flat(_memory_root_paragraph(ORCHESTRATORS[0]))
     rules = rules[rules.index("`<MEM>` is the single line on stdout"):rules.index(" See the")]
@@ -2774,7 +2774,7 @@ def test_pd_thresholds_scale_with_the_clock_and_cover_cts_and_congestion():
 
 DOMAIN_AGENTS = [p for p in AGENT_FILES if p.parent.parent.name != "meta"]
 OWN_DOMAIN_KEY = {
-    "architecture": "architecture", "compiler": "compiler", "dft": "dft",
+    "ams": "ams", "architecture": "architecture", "compiler": "compiler", "dft": "dft",
     "firmware": "firmware", "formal": "verification_status", "fpga": "fpga",
     "hls": "hls", "infrastructure": "environment", "memory-ip": "memory_ip",
     "pd": "pd", "power-intent": "power_intent", "rtl-design": "rtl",
@@ -2990,7 +2990,7 @@ def test_pipeline_doc_stage_table_matches_agents():
         for cells in [line.split("|")]
     }
     domain_agents = [a for a in AGENT_FILES if a.parent.parent.name != "meta"]
-    assert len(domain_agents) == 17
+    assert len(domain_agents) == 18
     missing = [_rel(a) for a in domain_agents if _stage_line(a) not in rows]
     assert not missing, f"docs/PIPELINE.md stage table is out of date for: {missing}"
     assert len(rows) == len(domain_agents), "docs/PIPELINE.md lists a stage sequence no agent has"
@@ -3009,7 +3009,7 @@ def test_every_manifest_carries_the_package_version():
     assert result.returncode == 0, result.stdout + result.stderr
     package = json.loads((REPO_ROOT / "package.json").read_text())["version"]
     plugins = sorted(REPO_ROOT.glob("plugins/*/.claude-plugin/plugin.json"))
-    assert len(plugins) == 18
+    assert len(plugins) == 19
     assert {json.loads(p.read_text())["version"] for p in plugins} == {package}
 
 

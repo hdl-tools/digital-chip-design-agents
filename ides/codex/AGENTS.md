@@ -45,4 +45,4 @@ requirements — is loaded below from the plugin source files.
 
 architecture · rtl-design · verification · formal · synthesis ·
 dft · sta · hls · physical-design · soc-integration ·
-memory-ip-design · power-intent · silicon-validation · compiler-toolchain · embedded-firmware · fpga-emulation
+memory-ip-design · power-intent · silicon-validation · ams-integration · compiler-toolchain · embedded-firmware · fpga-emulation
