@@ -3394,3 +3394,40 @@ def test_sta_pd_synthesis_route_to_handoff():
     assert "fix_requests" in synth.split("## Design State", 1)[1]
     assert "claimed" in synth.split("## Behaviour Rules", 1)[1].split("<!-- BEGIN SHARED", 1)[0]
 
+
+# ── Item 12: Power Intent / UPF Plugin (chip-design-power-intent) ────────────
+
+def test_power_intent_plugin_contract():
+    """chip-design-power-intent ships plugin.json, 5-stage UPF SKILL.md, and
+    power-intent-orchestrator.md with route_to: power-intent servicing mode."""
+    manifest = json.loads(_read(REPO_ROOT / "plugins" / "power-intent" / ".claude-plugin" / "plugin.json"))
+    assert manifest["name"] == "chip-design-power-intent"
+    assert manifest["version"] == json.loads(_read(REPO_ROOT / "package.json"))["version"]
+
+    skill = _read(REPO_ROOT / "plugins" / "power-intent" / "skills" / "power-intent" / "SKILL.md")
+    for heading in (
+        "## Purpose",
+        "## Stage: power_architecture",
+        "## Stage: upf_authoring",
+        "## Stage: static_lp_checks",
+        "## Stage: power_aware_sim",
+        "## Stage: power_intent_signoff",
+        "### Domain Rules",
+        "### QoR Metrics to Evaluate",
+        "### Common Issues & Fixes",
+        "### Output Required",
+    ):
+        assert heading in skill, f"power-intent SKILL.md missing {heading}"
+    assert "constraints.objective" in skill and "constraint_gap" in skill
+    assert "not checked" in skill.lower()
+
+    orch = _read(REPO_ROOT / "plugins" / "power-intent" / "agents" / "power-intent-orchestrator.md")
+    assert "chip-design-power-intent:power-intent" in orch
+    assert (
+        "power_architecture → upf_authoring → static_lp_checks → power_aware_sim → power_intent_signoff"
+        in orch
+    )
+    assert 'route_to: "power-intent"' in orch or '"route_to": "power-intent"' in orch
+    assert "servicer_response" in orch
+    assert '"power_intent"' in orch
+
