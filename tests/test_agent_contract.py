@@ -3370,3 +3370,27 @@ def test_pipeline_orchestrator_multi_servicer_route_to():
     assert "chip-design-synthesis:synthesis-orchestrator" in skill_text
     assert "forward-compatible scaffolding only" not in skill_text
     assert "NOT yet implemented" not in skill_text
+
+
+def test_sta_pd_synthesis_route_to_handoff():
+    """STA emits fix_requests for PD ECOs (route_to: pd) and synthesis/SDC fixes
+    (route_to: synthesis) and supports re-verification; PD and Synthesis implement
+    fix-request-servicing mode closing via servicer_response."""
+    sta = _read(REPO_ROOT / "plugins" / "sta" / "agents" / "sta-orchestrator.md")
+    assert 'route_to: "pd"' in sta or '"route_to": "pd"' in sta
+    assert 'route_to: "synthesis"' in sta or '"route_to": "synthesis"' in sta
+    assert "fix_requests" in sta.split("## Design State", 1)[1]
+    assert "refinement_request" in sta
+
+    pd = _read(REPO_ROOT / "plugins" / "pd" / "agents" / "physical-design-orchestrator.md")
+    assert 'route_to: "pd"' in pd or '"route_to": "pd"' in pd
+    assert "servicer_response" in pd
+    assert "fix_requests" in pd.split("## Design State", 1)[1]
+    assert "claimed" in pd.split("## Behaviour Rules", 1)[1].split("<!-- BEGIN SHARED", 1)[0]
+
+    synth = _read(REPO_ROOT / "plugins" / "synthesis" / "agents" / "synthesis-orchestrator.md")
+    assert 'route_to: "synthesis"' in synth or '"route_to": "synthesis"' in synth
+    assert "servicer_response" in synth
+    assert "fix_requests" in synth.split("## Design State", 1)[1]
+    assert "claimed" in synth.split("## Behaviour Rules", 1)[1].split("<!-- BEGIN SHARED", 1)[0]
+

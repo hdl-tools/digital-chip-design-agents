@@ -150,6 +150,7 @@ Each stage must return:
 9. Two-fidelity PPA exploration & optimization scoring:
    - **Two-fidelity screening rule:** when comparing floorplan/placement/CTS knobs (`CORE_UTILIZATION`, synthesis recipes, clock tree settings), screen candidates at **post-CTS (`4_1_cts.json`, `cts_proxy`)** using `python3 <TOOLS>/ppa_score.py --design-state design_state.json --orfs-run <name>=<dir> --fidelity cts_proxy --json` (~5× faster than detailed route, within ~1–2% of final feasible area/power and ~0.06 ns WNS), and promote only feasible Pareto winners to full detailed route + extraction + sign-off STA/power/DRC (`signoff` fidelity). Locate `tools/ppa_score.py` in the repo checkout or `<data>/chip-design-agents/digital/runtime/tools/ppa_score.py`.
    - **Optimization-stage telemetry & retry comparison:** across `timing_optimization`, `power_optimization`, and `area_optimization`, read `power_mw`, `hold_wns_ns`, and `stdcell_area_um2` from `wrap-openroad.sh` summary JSON (or ORFS stage JSON `4_1_cts.json` / `6_report.json` + `5_2_route.json`) and evaluate multi-metric retries deterministically via `tools/ppa_score.py --design-state design_state.json --compare-prev <prev> --curr <curr> --json`.
+10. Fix-request-servicing mode (`route_to: "pd"`): when dispatched with a `fix_request.id` (or when `fix_requests[]` has an `open` entry with `route_to: "pd"`), claim that entry atomically (`status=claimed`, update `updated_at`, append `fix_request.history[]`), skip `floorplan` constraint-gap halt, and apply the requested ECO batch (≤ 2% cells) via incremental place/route, parasitic `extraction`, and post-ECO DRC/LVS/LEC checks. Set `status=fixed` and populate `servicer_response` (`fixed_at`, `diff_summary` recording DRC/LVS/LEC/extraction results, `files_changed`, `commit_ref: null`) only when every post-ECO gate passes. If ECO cell count exceeds 2% or any gate fails, leave the entry `claimed` and escalate (`pipeline-orchestrator` marks a still-`claimed` entry `abandoned`). Never modify `fix_requests[]` entries you did not claim.
 
 <!-- BEGIN SHARED:failure-classification (synced from tools/agent_shared_sections.md - edit there, then run tools/sync_agent_sections.py) -->
 ## Failure Classification & Retry Strategy
@@ -577,7 +578,7 @@ to `experiences.jsonl`. Skip silently if the tool is absent — JSONL is the can
 
 ### Read (session start)
 After reading `<MEM>/pd/knowledge.md`, read `design_state.json` if it exists.
-Extract: `synthesis`, `sta`, `dft`, `constraints`, `architecture` (only `selected_candidate`, `refinement_needed`; see Architecture Refinement Request), `pipeline_config`, `approved_checkpoints`, `pd` (your own domain state), `pending_approval`, `refinement_replay`.
+Extract: `synthesis`, `sta`, `dft`, `constraints`, `architecture` (only `selected_candidate`, `refinement_needed`; see Architecture Refinement Request), `fix_requests`, `pipeline_config`, `approved_checkpoints`, `pd` (your own domain state), `pending_approval`, `refinement_replay`.
 If the file does not exist or fields are null, proceed with empty upstream context.
 Do not fail if any key is absent — treat missing keys as null.
 
@@ -589,6 +590,7 @@ read-modify-write of `design_state.json`:
 3. Set `created_at` (ISO-8601) if not present; set `updated_at` to now.
 4. Upgrade `format_version` to `"1.5"` if absent or currently `"1.0"`, `"1.1"`, `"1.2"`, `"1.3"`, or `"1.4"`; preserve any higher version without downgrade.
 5. Merge your domain fields (below) into the top-level object.
+5a. If closing a `fix_request` (`route_to: "pd"`): update only the entry in `fix_requests[]` that this run set to `claimed` — set `status=fixed`, populate `servicer_response` (`fixed_at`, `diff_summary`, `files_changed`, `commit_ref: null`), and append to `fix_request.history[]`. Do not touch other entries.
 6. Confirm the terminal `history[]` entry for the final stage was written by the per-stage trace (Behaviour Rule 6); if not yet written (abrupt termination), append it now.
 7. Write to a unique temp file (`design_state.<pid>.<uuid>.tmp`), then rename it to `design_state.json`. Hold an exclusive lock (e.g. flock on `design_state.json.lock`) from the read in step 1 until this rename completes, so that concurrent orchestrators cannot lose each other's updates. Every other write to `design_state.json` this file describes (per-stage `history[]` appends, gates) takes the same lock and temp-file path.
 Create the file and parent directory if they do not exist.
