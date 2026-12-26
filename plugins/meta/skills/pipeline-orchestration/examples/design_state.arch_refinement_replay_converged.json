@@ -317,6 +317,7 @@
     },
     {
       "stage": "regression_signoff",
+      "refinement_id": "2026-05-02T14:20:00Z",
       "approved_at": "2026-05-02T20:00:00Z",
       "approved_by": "user"
     }

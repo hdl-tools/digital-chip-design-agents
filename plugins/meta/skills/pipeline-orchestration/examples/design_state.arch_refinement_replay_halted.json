@@ -246,7 +246,8 @@
     "type": "checkpoint",
     "stage": "regression_signoff",
     "agent": "verification-orchestrator",
-    "reason": "checkpoint regression_signoff requires human approval before proceeding",
+    "refinement_id": "2026-05-02T14:20:00Z",
+    "reason": "checkpoint regression_signoff requires human approval before proceeding (refinement 2026-05-02T14:20:00Z)",
     "fix_request_id": null,
     "last_summary": "regression 412/412 pass, coverage 98.9%",
     "requires_user": true
@@ -260,6 +261,11 @@
   },
   "arch_refinement_iteration_count": 1,
   "approved_checkpoints": [
+    {
+      "stage": "regression_signoff",
+      "approved_at": "2026-05-01T18:00:00Z",
+      "approved_by": "user"
+    },
     {
       "stage": "refinement_replay",
       "refinement_id": "2026-05-02T14:20:00Z",

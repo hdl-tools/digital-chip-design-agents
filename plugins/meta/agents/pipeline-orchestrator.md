@@ -48,7 +48,7 @@ detect_open_fix_requests → start_replay → preflight_tools → dispatch_repla
 
 ### detect_open_fix_requests
 First, read `design_state.json` and check if `pending_approval` is non-null. If so, print a type-specific message and exit without dispatching:
-- `type: "checkpoint"`: "Checkpoint `<pending_approval.stage>` is awaiting human approval (set by `<pending_approval.agent>`). Approve or skip to continue — see pipeline-orchestration skill for resume paths."
+- `type: "checkpoint"`: "Checkpoint `<pending_approval.stage>` is awaiting human approval (set by `<pending_approval.agent>` — when `pending_approval.refinement_id` is non-null, include `"refinement_id": "<pending_approval.refinement_id>"` in `approved_checkpoints[]`). Approve or skip to continue — see pipeline-orchestration skill for resume paths."
 - `type: "constraint_gap"`: "Stage `<pending_approval.stage>` is missing required constraint(s) (set by `<pending_approval.agent>`). Populate `design_state.constraints` and clear `pending_approval` to continue."
 - `type: "refinement_replay"`: first check for the user's approval (below). Without it, print "Architecture refinement was serviced; approve the replay to have me re-run `<pending_approval.replay_domains>` in that order against `selected_candidate` `<pending_approval.selected_candidate>` and check that `<pending_approval.constraint_ref>` closed — or re-run them yourself and clear `pending_approval`." and exit.
 - `type: "escalation"` (or absent — backward compatibility): print the prior escalation summary.
@@ -361,8 +361,10 @@ domain's key is the one `invalidate_downstream` names (`rtl`, `verification_stat
    it); its escalation branch halts the chain.
 5. **A checkpoint**: `pending_approval.type == "checkpoint"` set by the domain → atomic RMW:
    `status: "halted"`, `halt_reason: "checkpoint <stage> set by <agent> awaits approval"`.
-   Append a `history[]` entry (`decision: "await_approval"`), print the checkpoint message,
-   and exit. After the user approves it, re-invoking resumes at this domain, whose own gate
+   Append a `history[]` entry (`decision: "await_approval"`), print the checkpoint message
+   (including `refinement_id: refinement_replay.refinement_id`), and exit. After the user
+   approves it with `"refinement_id": "<refinement_replay.refinement_id>"` (an unscoped
+   pre-refinement approval does not match), re-invoking resumes at this domain, whose own gate
    now passes.
 6. **A job handed over** (the terminal entry or report names a job still running, its job id
    and log) → `status: "halted"`, `halt_reason: "long-running job <id> (<log>) of <domain>

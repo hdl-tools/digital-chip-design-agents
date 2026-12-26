@@ -163,7 +163,7 @@ Top-level fields in `design_state.json` managed by the `pipeline-orchestrator` a
 - **`pipeline_config`** (`object`): user-tunable pipeline settings. Written with defaults on first run; never overwritten if already present.
   - `max_cross_domain_iterations` (integer, default 3): the iteration cap for the feedback loop.
   - `checkpoints` (array of strings, default `[]`): stage names that require human approval before the producing orchestrator may declare sign-off. Empty array ⇒ fully autonomous (preserves today's behavior). Example default: `["arch_signoff", "rtl_signoff", "signoff"]`. Written by the user; domain orchestrators read but never overwrite this field.
-- **`approved_checkpoints[]`**: list of stages the user has approved. Schema per entry: `{ "stage": "<stage name>", "approved_at": "<ISO-8601>", "approved_by": "user" }`. Written by the user (or by an orchestrator acting on an explicit approval instruction); read by all orchestrators at their sign-off gate check.
+- **`approved_checkpoints[]`**: list of checkpoints the user has approved. Schema per entry: `{ "stage": "<stage name>", "refinement_id": "<id>" (optional — required for refinement_replay and for domain checkpoints inside a replay chain or architecture refinement mode), "scope": "<run_id or revision>" (optional — scopes standalone approvals), "approved_at": "<ISO-8601>", "approved_by": "user" }`. Written by the user (or by an orchestrator acting on an explicit approval instruction); read by all orchestrators at their sign-off gate check using scoped matching (#165).
 - **`archive_fix_requests[]`**: resolved entries from completed pipeline sessions, moved here by the pipeline-orchestrator on successful signoff. Same schema as `fix_requests[]`. Never written by domain orchestrators.
 
 ### Constraints Schema (authoritative)
@@ -432,7 +432,7 @@ failure-driven `pending_approval` (type `escalation`) set by the pipeline-orches
     "checkpoints": ["arch_signoff", "rtl_signoff", "signoff"]
   },
   "approved_checkpoints": [
-    { "stage": "arch_signoff", "approved_at": "<ISO-8601>", "approved_by": "user" }
+    { "stage": "arch_signoff", "scope": "architecture_20260501_090000123_a1b2c3", "approved_at": "<ISO-8601>", "approved_by": "user" }
   ]
 }
 ```
@@ -447,14 +447,34 @@ Before setting the domain's `signoff=true` and writing it to `design_state.json`
    prompt (invoked by meta to repair a bug), skip the checkpoint check entirely. Checkpoints
    gate forward design progression, not the automated verify↔RTL repair loop.
 
-2. Read `pipeline_config.checkpoints` from `design_state.json`. If the orchestrator's
-   sign-off stage name appears in the list **and** does not appear in `approved_checkpoints[].stage`:
-   - Atomic RMW: set `pending_approval`:
+2. **Scoped approval matching (#165)**: determine the active approval scope before checking
+   `approved_checkpoints[]`:
+   - **Replay chain** (`refinement_replay.status == "running"` and `current_domain` is this
+     domain): active scope is `refinement_id = refinement_replay.refinement_id`. Match only an
+     entry with `stage == <stage>` **and** `refinement_id == refinement_replay.refinement_id`.
+     Unscoped legacy entries (no `refinement_id`) and entries naming a different `refinement_id`
+     do **not** match — so a checkpoint approved before a refinement fires again during replay.
+   - **Architecture refinement mode** (`architecture.refinement_needed == true` and
+     `architecture.refinement_request.status` is `"open"`, `"claimed"`, or absent): active scope
+     is `refinement_id = architecture.refinement_request.requested_at`. Match only an entry with
+     `stage == "arch_signoff"` **and** `refinement_id == architecture.refinement_request.requested_at`.
+   - **Standalone run** (neither replay nor refinement): entries carrying `refinement_id` never
+     match; entries carrying `scope` match only when the current run's scope (`run_id`,
+     `pipeline_session_id`, or artifact revision) equals `entry.scope`; unscoped legacy entries
+     (neither `refinement_id` nor `scope`) match only in standalone runs for backward
+     compatibility.
+
+3. Read `pipeline_config.checkpoints` from `design_state.json`. If the orchestrator's
+   sign-off stage name appears in the list **and** has no matching entry in `approved_checkpoints[]`
+   for the active scope:
+   - Atomic RMW: set `pending_approval` (include `"refinement_id"` when inside a replay chain or
+     architecture refinement mode):
      ```json
      {
        "type": "checkpoint",
        "stage": "<sign-off stage name>",
        "agent": "<this-orchestrator>",
+       "refinement_id": "<active refinement_id or null>",
        "reason": "checkpoint <stage> requires human approval before proceeding",
        "fix_request_id": null,
        "last_summary": "<QoR one-liner>",
@@ -465,21 +485,22 @@ Before setting the domain's `signoff=true` and writing it to `design_state.json`
      `failure_class: "none"`, `suggested_next_step: "escalate"`, `reason: "checkpoint <stage> requires human approval"`.
    - **Do not** set `signoff=true`. Print the gate message to the user and halt.
 
-3. On re-invocation: if the stage now appears in `approved_checkpoints[]`, clear
-   `pending_approval` (atomic RMW → set to `null`), then proceed to set `signoff=true`.
+4. On re-invocation: if the stage now has a matching entry in `approved_checkpoints[]` for the
+   active scope, clear `pending_approval` (atomic RMW → set to `null` only if it still holds this
+   gate's own entry), then proceed to set `signoff=true`.
 
 #### Resume paths
 
 The user may resume a gated orchestrator by either:
-- **Manual edit**: append `{ "stage": "<stage>", "approved_at": "<ISO-8601>", "approved_by": "user" }` to `approved_checkpoints[]` and set `pending_approval=null` in `design_state.json`, then re-invoke the orchestrator.
-- **Approval instruction**: invoke the orchestrator with "approve checkpoint `<stage>`" in the prompt — the orchestrator performs the `approved_checkpoints[]` append and `pending_approval` clear (atomic RMW) itself, then continues.
+- **Manual edit**: append `{ "stage": "<stage>", "approved_at": "<ISO-8601>", "approved_by": "user" }` — plus `"refinement_id": "<id>"` when approving inside a replay chain or architecture refinement mode, or `"scope": "<run_id>"` to scope a standalone approval — to `approved_checkpoints[]` and set `pending_approval=null` in `design_state.json`, then re-invoke the orchestrator.
+- **Approval instruction**: invoke the orchestrator with "approve checkpoint `<stage>`" in the prompt — the orchestrator performs the `approved_checkpoints[]` append (automatically scoping with `"refinement_id"` in replay/refinement mode or `"scope": "<current_run_id>"` in a standalone run) and `pending_approval` clear (atomic RMW) itself, then continues.
 
 #### pending_approval type-awareness (pipeline-orchestrator)
 
 The `pipeline-orchestrator`'s `detect_open_fix_requests` halts on **any** non-null
 `pending_approval` (conservative — a domain checkpoint also blocks meta dispatch). It prints
 a type-specific message:
-- `type: "checkpoint"`: "Checkpoint `<stage>` is awaiting human approval (set by `<agent>`). Approve or skip to continue."
+- `type: "checkpoint"`: "Checkpoint `<stage>` is awaiting human approval (set by `<agent>` — when `refinement_id` is non-null, include `"refinement_id": "<id>"` in `approved_checkpoints[]`). Approve or skip to continue."
 - `type: "escalation"`: (existing message) "Fix-request loop escalation — review required."
 - `type: "constraint_gap"`: "Stage `<stage>` is missing required constraint(s) (set by `<agent>`). Populate `design_state.constraints` and clear `pending_approval` to continue."
 - `type: "refinement_replay"`: if `approved_checkpoints[]` approves this `refinement_id`, the pipeline-orchestrator starts the replay chain instead; otherwise "Architecture refinement was serviced; approve the replay to have me re-run `<replay_domains>` in order against `<selected_candidate>` and check that `<constraint_ref>` closed — or re-run them yourself and clear `pending_approval`."
