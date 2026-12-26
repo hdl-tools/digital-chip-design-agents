@@ -14,8 +14,8 @@ DISTILL = Path(__file__).resolve().parents[1] / \
 
 
 def test_every_valid_domain_has_metric_fields(distill):
-    # The 14 design domains, infrastructure and meta must each be registered.
-    assert len(distill.VALID_DOMAINS) == 16
+    # The 15 design domains, infrastructure and meta must each be registered.
+    assert len(distill.VALID_DOMAINS) == 17
     for dom in distill.VALID_DOMAINS:
         assert dom in distill.METRIC_FIELDS, f"{dom} missing from METRIC_FIELDS"
     assert "infrastructure" in distill.VALID_DOMAINS
@@ -250,3 +250,10 @@ def test_malformed_qor_delta_and_proxy_error_ignored(distill):
         "qor_delta_count": 0,
     }
     assert distill.compute_calibration_summary([]) == {}
+
+
+def test_power_intent_domain_registered(distill):
+    assert "power-intent" in distill.VALID_DOMAINS
+    assert "power-intent" in distill.METRIC_FIELDS
+    for metric in ("power_domains", "static_lp_errors", "missing_iso_count", "missing_ls_count", "pa_sim_pass_rate_pct"):
+        assert metric in distill.METRIC_FIELDS["power-intent"]

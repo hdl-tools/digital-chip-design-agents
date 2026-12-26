@@ -306,7 +306,7 @@
         "observed_behavior": { "type": "string" },
         "session_id": { "type": ["string", "null"] },
         "route_to": {
-          "enum": ["rtl-design", "synthesis", "pd"],
+          "enum": ["rtl-design", "synthesis", "pd", "power-intent"],
           "description": "Optional dispatch target naming the servicer domain for this fix (default when absent: 'rtl-design')."
         },
         "status": { "enum": ["open", "claimed", "fixed", "abandoned"] },
@@ -329,7 +329,7 @@
             },
             "commit_ref": { "type": ["string", "null"] }
           },
-          "description": "Populated by non-RTL servicers (synthesis, pd) when setting status='fixed'; mirrors rtl_response."
+          "description": "Populated by non-RTL servicers (synthesis, pd, power-intent) when setting status='fixed'; mirrors rtl_response."
         },
         "history": {
           "type": "array",
@@ -348,7 +348,7 @@
           "if": {
             "required": ["route_to", "status"],
             "properties": {
-              "route_to": { "enum": ["synthesis", "pd"] },
+              "route_to": { "enum": ["synthesis", "pd", "power-intent"] },
               "status": { "const": "fixed" }
             }
           },

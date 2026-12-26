@@ -91,6 +91,7 @@
 | 9 | `STA_Flow.md` | Multi-corner timing analysis, ECO | Routed DEF + SPEF | Timing closure report |
 | 10 | `SoC_IP_Integration_Flow.md` | IP procurement, SoC assembly | IP list + arch | Integrated SoC RTL |
 | 11 | `Memory_IP_Design_Flow.md` | Memory macro selection, array arch, repair, view QA | Memory requirements + PDK | Qualified memory IP + views |
+| — | `plugins/power-intent/` (`chip-design-power-intent`) | IEEE 1801 UPF domains, PST, ISO/LS/retention, static LP & PA sim | Arch + RTL + PVT corners | Golden UPF + PST handoff |
 | 12 | `Compiler_Toolchain_Flow.md` | LLVM/GCC backend for custom ISA | ISA spec | Validated toolchain |
 | 13 | `Embedded_Firmware_Flow.md` | BSP, drivers, RTOS, validation | Chip datasheet | Validated firmware |
 | 14 | `FPGA_Emulation_Flow.md` | FPGA port, bring-up, SW validation | ASIC RTL | FPGA prototype + SW |
@@ -100,7 +101,7 @@ for each flow's stage sequence, loop-back rules, stage gating and escalation. Th
 above cover architecture, shared state and skill content. They link to the agent for the rules
 and do not restate them; `tests/test_agent_contract.py` fails if one does.
 
-Two loops cross domain boundaries: the verification↔RTL `fix_request` loop and the
+Two loops cross domain boundaries: the multi-servicer `fix_request` (`route_to`) loop and the
 architecture refinement replay. Both are run by the pipeline orchestrator; see
 [`PIPELINE.md`](PIPELINE.md#cross-domain-loops).
 
@@ -352,6 +353,6 @@ All agents share this stage-output contract:
 └── sv-fpga-sw-validation/SKILL.md
 ```
 
-**Total: 16 Orchestrators | 15 Flow Documents | 17 Skill Files**
+**Total: 17 Orchestrators | 15 Flow Documents | 18 Skill Files**
 
 The tree above is the legacy per-stage skill layout and is kept for reference. Skills now live one per domain under `plugins/<domain>/skills/`.

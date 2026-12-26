@@ -101,6 +101,7 @@ Valid domain names match the subdirectories under `memory/`:
 | `hls` | `memory/hls/experiences.jsonl` |
 | `infrastructure` | `memory/infrastructure/experiences.jsonl` (opt-in; env-keyed) |
 | `memory-ip` | `memory/memory-ip/experiences.jsonl` |
+| `power-intent` | `memory/power-intent/experiences.jsonl` |
 | `meta` | `memory/meta/experiences.jsonl` (pipeline-orchestrator) |
 | `pd` | `memory/pd/experiences.jsonl` |
 | `rtl-design` | `memory/rtl-design/experiences.jsonl` |

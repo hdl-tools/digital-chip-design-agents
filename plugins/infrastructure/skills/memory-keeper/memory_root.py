@@ -63,8 +63,8 @@ SEED_ROOT = REPO_ROOT / "memory"
 # memory/ directory in a design project is not mistaken for agent memory.
 DOMAINS = (
     "architecture", "compiler", "dft", "firmware", "formal", "fpga", "hls",
-    "infrastructure", "memory-ip", "meta", "pd", "rtl-design", "soc", "sta",
-    "synthesis", "verification",
+    "infrastructure", "memory-ip", "meta", "pd", "power-intent", "rtl-design",
+    "soc", "sta", "synthesis", "verification",
 )
 RUNTIME_FILES = ("experiences.jsonl", "run_state.md")
 

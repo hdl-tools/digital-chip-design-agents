@@ -51,7 +51,7 @@ of the enums, required fields, and the `failure_class → retry_strategy` map be
   "created_at": "<ISO-8601>",
   "updated_at": "<ISO-8601>",
   "created_by": "verification-orchestrator | formal-orchestrator | sta-orchestrator",
-  "route_to": "rtl-design | synthesis | pd",
+  "route_to": "rtl-design | synthesis | pd | power-intent",
   "failure_class": "functional | protocol | coverage_gap | formal_cex | timing | power_area | drc_lvs",
   "retry_strategy": "refine",
   "test_name": "<directed test, property, or corner name>",
@@ -89,13 +89,15 @@ of the enums, required fields, and the `failure_class → retry_strategy` map be
 > - `rtl-design` (or absent) → `chip-design-rtl:rtl-design-orchestrator` (closes via `rtl_response`)
 > - `synthesis` → `chip-design-synthesis:synthesis-orchestrator` (closes via `servicer_response`)
 > - `pd` → `chip-design-pd:physical-design-orchestrator` (closes via `servicer_response`)
+> - `power-intent` → `chip-design-power-intent:power-intent-orchestrator` (closes via `servicer_response`)
 >
 > `re_verify` routes back to `created_by` (`verification-orchestrator`, `formal-orchestrator`,
 > or `sta-orchestrator`).
 
 `rtl_response` (populated by `rtl-design-orchestrator` on close) and `servicer_response`
-(populated by non-RTL servicers `synthesis-orchestrator` / `physical-design-orchestrator` on
-close; required non-null by schema when `route_to ∈ {"synthesis", "pd"}` and `status == "fixed"`):
+(populated by non-RTL servicers `synthesis-orchestrator`, `physical-design-orchestrator`, or
+`power-intent-orchestrator` on close; required non-null by schema when `route_to ∈ {"synthesis",
+"pd", "power-intent"}` and `status == "fixed"`):
 ```json
 {
   "fixed_at": "<ISO-8601>",
@@ -118,7 +120,7 @@ close; required non-null by schema when `route_to ∈ {"synthesis", "pd"}` and `
 
 ### Ownership rules
 
-- The routed servicer (`rtl-design-orchestrator` for `rtl-design`/absent, `synthesis-orchestrator` for `synthesis`, `physical-design-orchestrator` for `pd`) owns the `open→claimed` and `claimed→fixed|abandoned` transitions on its claimed entry.
+- The routed servicer (`rtl-design-orchestrator` for `rtl-design`/absent, `synthesis-orchestrator` for `synthesis`, `physical-design-orchestrator` for `pd`, `power-intent-orchestrator` for `power-intent`) owns the `open→claimed` and `claimed→fixed|abandoned` transitions on its claimed entry.
 - Only the routed servicer sets `status=claimed→fixed` or `claimed→abandoned` (except `pipeline-orchestrator` marking a still-`claimed` entry `abandoned` in `await_completion` if the servicer terminated without closing).
 - Only the `pipeline-orchestrator` sets `cross_domain_iteration_count`, `pipeline_session_id`, `pipeline_config`, and moves resolved entries to `archive_fix_requests[]`.
 - Domain orchestrators **may** set `pending_approval` only at their two gates: `type: "checkpoint"` at their own sign-off stage, and `type: "constraint_gap"` at stage-entry constraint validation. `type: "escalation"` remains the sole responsibility of the `pipeline-orchestrator`. A domain orchestrator that escalates for any other reason (loop cap exhausted, fault in an upstream artifact) records it in the terminal `history[]` entry and does not set `pending_approval`.

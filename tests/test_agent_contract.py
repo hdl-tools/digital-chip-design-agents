@@ -1913,7 +1913,7 @@ def _memory_root_paragraph(path: Path) -> str:
 
 def test_memory_root_paragraph_is_identical_in_every_orchestrator():
     """The paragraph is not a synced shared block, so pin the copies together here."""
-    assert len(ORCHESTRATORS) == 16
+    assert len(ORCHESTRATORS) == 17
     paragraphs = {_rel(p): _memory_root_paragraph(p) for p in ORCHESTRATORS}
     assert len(set(paragraphs.values())) == 1, sorted(paragraphs)
 
@@ -2005,7 +2005,7 @@ DOMAIN_SKILLS_WITH_MEM = [p for p in SKILL_FILES if "## Pre-run Context" in _rea
 
 def test_domain_skills_carry_the_same_resolver_lookup_as_the_orchestrators():
     """Non-Claude installs inline only the skills, so each must carry the lookup itself."""
-    assert len(DOMAIN_SKILLS_WITH_MEM) == 14
+    assert len(DOMAIN_SKILLS_WITH_MEM) == 15
     snippet = _resolver_snippet()
     rules = _flat(_memory_root_paragraph(ORCHESTRATORS[0]))
     rules = rules[rules.index("`<MEM>` is the single line on stdout"):rules.index(" See the")]
@@ -2777,7 +2777,7 @@ OWN_DOMAIN_KEY = {
     "architecture": "architecture", "compiler": "compiler", "dft": "dft",
     "firmware": "firmware", "formal": "verification_status", "fpga": "fpga",
     "hls": "hls", "infrastructure": "environment", "memory-ip": "memory_ip",
-    "pd": "pd", "rtl-design": "rtl", "soc": "soc", "sta": "sta",
+    "pd": "pd", "power-intent": "power_intent", "rtl-design": "rtl", "soc": "soc", "sta": "sta",
     "synthesis": "synthesis", "verification": "verification_status",
 }
 CHECKPOINT_GATE = re.compile(
@@ -2989,7 +2989,7 @@ def test_pipeline_doc_stage_table_matches_agents():
         for cells in [line.split("|")]
     }
     domain_agents = [a for a in AGENT_FILES if a.parent.parent.name != "meta"]
-    assert len(domain_agents) == 15
+    assert len(domain_agents) == 16
     missing = [_rel(a) for a in domain_agents if _stage_line(a) not in rows]
     assert not missing, f"docs/PIPELINE.md stage table is out of date for: {missing}"
     assert len(rows) == len(domain_agents), "docs/PIPELINE.md lists a stage sequence no agent has"
@@ -3008,7 +3008,7 @@ def test_every_manifest_carries_the_package_version():
     assert result.returncode == 0, result.stdout + result.stderr
     package = json.loads((REPO_ROOT / "package.json").read_text())["version"]
     plugins = sorted(REPO_ROOT.glob("plugins/*/.claude-plugin/plugin.json"))
-    assert len(plugins) == 16
+    assert len(plugins) == 17
     assert {json.loads(p.read_text())["version"] for p in plugins} == {package}
 
 
@@ -3310,7 +3310,7 @@ def test_fix_request_route_to_schema_contract():
     schema = json.loads(_read(SCHEMA))
     fr = schema["$defs"]["fixRequest"]
     props = fr["properties"]
-    assert props["route_to"].get("enum") == ["rtl-design", "synthesis", "pd"]
+    assert props["route_to"].get("enum") == ["rtl-design", "synthesis", "pd", "power-intent"]
     assert {"timing", "power_area", "drc_lvs"}.issubset(set(props["failure_class"]["enum"]))
     assert "servicer_response" in props
     legacy = json.loads(_read(EXAMPLES / "design_state.fix_request.json"))
@@ -3320,6 +3320,7 @@ def test_fix_request_route_to_schema_contract():
 @pytest.mark.parametrize("name", [
     "design_state.route_to_pd.json",
     "design_state.route_to_synthesis.json",
+    "design_state.route_to_power_intent.json",
 ])
 def test_route_to_positive_examples_validate(name):
     state = json.loads(_read(EXAMPLES / name))
@@ -3348,6 +3349,7 @@ def test_pipeline_orchestrator_multi_servicer_route_to():
     assert "chip-design-rtl:rtl-design-orchestrator" in dispatch
     assert "chip-design-synthesis:synthesis-orchestrator" in dispatch
     assert "chip-design-pd:physical-design-orchestrator" in dispatch
+    assert "chip-design-power-intent:power-intent-orchestrator" in dispatch
     assert "route_to" in dispatch and "summary" in dispatch and "divergence" in dispatch.lower()
 
     await_c = _flat(_pipeline_stage("await_completion"))
@@ -3368,6 +3370,7 @@ def test_pipeline_orchestrator_multi_servicer_route_to():
     assert "servicer_response" in skill_text
     assert "chip-design-pd:physical-design-orchestrator" in skill_text
     assert "chip-design-synthesis:synthesis-orchestrator" in skill_text
+    assert "chip-design-power-intent:power-intent-orchestrator" in skill_text
     assert "forward-compatible scaffolding only" not in skill_text
     assert "NOT yet implemented" not in skill_text
 
@@ -3393,4 +3396,58 @@ def test_sta_pd_synthesis_route_to_handoff():
     assert "servicer_response" in synth
     assert "fix_requests" in synth.split("## Design State", 1)[1]
     assert "claimed" in synth.split("## Behaviour Rules", 1)[1].split("<!-- BEGIN SHARED", 1)[0]
+
+
+# ── Item 12: Power Intent / UPF Plugin (chip-design-power-intent) ────────────
+
+def test_power_intent_plugin_contract():
+    """chip-design-power-intent ships plugin.json, 5-stage UPF SKILL.md, and
+    power-intent-orchestrator.md with route_to: power-intent servicing mode."""
+    manifest = json.loads(_read(REPO_ROOT / "plugins" / "power-intent" / ".claude-plugin" / "plugin.json"))
+    assert manifest["name"] == "chip-design-power-intent"
+    assert manifest["version"] == json.loads(_read(REPO_ROOT / "package.json"))["version"]
+
+    skill = _read(REPO_ROOT / "plugins" / "power-intent" / "skills" / "power-intent" / "SKILL.md")
+    for heading in (
+        "## Purpose",
+        "## Stage: power_architecture",
+        "## Stage: upf_authoring",
+        "## Stage: static_lp_checks",
+        "## Stage: power_aware_sim",
+        "## Stage: power_intent_signoff",
+        "### Domain Rules",
+        "### QoR Metrics to Evaluate",
+        "### Common Issues & Fixes",
+        "### Output Required",
+    ):
+        assert heading in skill, f"power-intent SKILL.md missing {heading}"
+    assert "constraints.objective" in skill and "constraint_gap" in skill
+    assert "not checked" in skill.lower()
+
+    orch = _read(REPO_ROOT / "plugins" / "power-intent" / "agents" / "power-intent-orchestrator.md")
+    assert "chip-design-power-intent:power-intent" in orch
+    assert (
+        "power_architecture → upf_authoring → static_lp_checks → power_aware_sim → power_intent_signoff"
+        in orch
+    )
+    assert 'route_to: "power-intent"' in orch or '"route_to": "power-intent"' in orch
+    assert "servicer_response" in orch
+    assert '"power_intent"' in orch
+
+
+def test_power_intent_review_fixes():
+    """Verify Important final-review findings:
+    (1) power-intent is a route_to servicer, not an unwired fix_request producer;
+    (2) docs/MASTER_INDEX.md includes chip-design-power-intent and 17 Orchestrators / 18 Skill Files."""
+    orch = _read(REPO_ROOT / "plugins" / "power-intent" / "agents" / "power-intent-orchestrator.md")
+    assert 'route_to: "rtl-design"' not in orch
+    assert "open `fix_request`" not in orch
+
+    skill = _read(REPO_ROOT / "plugins" / "power-intent" / "skills" / "power-intent" / "SKILL.md")
+    assert "open RTL fix" not in skill
+
+    master_index = _read(REPO_ROOT / "docs" / "MASTER_INDEX.md")
+    assert "chip-design-power-intent" in master_index
+    assert "17 Orchestrators" in master_index
+    assert "18 Skill Files" in master_index
 
