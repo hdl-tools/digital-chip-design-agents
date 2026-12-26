@@ -340,6 +340,7 @@ const OPENCODE_MODE_DISPLAY = {
   soc: ["chip-soc", "SoC IP Integration"],
   "memory-ip": ["chip-memory-ip", "Memory IP Design"],
   "power-intent": ["chip-power-intent", "Power Intent / UPF"],
+  "silicon-val": ["chip-silicon-val", "Silicon Validation / Debug"],
   compiler: ["chip-compiler", "Compiler Toolchain"],
   firmware: ["chip-firmware", "Embedded Firmware"],
   fpga: ["chip-fpga", "FPGA Emulation"],
