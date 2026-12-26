@@ -452,7 +452,7 @@ Create the file and parent directories if they do not exist.
 
 ### Read (session start)
 After reading `<MEM>/silicon-val/knowledge.md`, read `design_state.json` if it exists.
-Extract: `dft`, `pd`, `sta`, `power_intent`, `firmware`, `constraints`, `pipeline_config`, `approved_checkpoints`, `silicon_val` (your own domain state), `pending_approval`.
+Extract: `dft`, `pd`, `sta`, `power_intent`, `firmware`, `constraints`, `pipeline_config`, `approved_checkpoints`, `silicon_val` (your own domain state), `pending_approval`, `refinement_replay`.
 If the file does not exist or fields are null, proceed with empty upstream context.
 Do not fail if any key is absent — treat missing keys as null.
 

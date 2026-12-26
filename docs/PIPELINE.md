@@ -48,6 +48,7 @@ and criteria. `tests/test_agent_contract.py` checks this table against the agent
 | SoC integration | ip_procurement → ip_configuration → bus_fabric_setup → top_integration → chip_level_sim → integration_signoff |
 | Memory IP | memory_requirements → macro_selection → array_architecture → redundancy_repair → view_generation → integration_prep → memory_signoff |
 | Power intent / UPF | power_architecture → upf_authoring → static_lp_checks → power_aware_sim → power_intent_signoff |
+| Silicon validation | bringup_prep → ate_pattern_bringup → silicon_characterization → failure_triage → silicon_signoff |
 | Compiler toolchain | isa_analysis → backend_dev → assembler_dev → linker_config → runtime_libs → toolchain_validation → toolchain_signoff |
 | Embedded firmware | bsp_development → peripheral_drivers → rtos_integration → driver_validation → system_integration → firmware_signoff |
 | FPGA emulation | rtl_adaptation → partitioning → fpga_synthesis → bring_up → sw_validation → proto_signoff |
@@ -55,7 +56,7 @@ and criteria. `tests/test_agent_contract.py` checks this table against the agent
 
 ## End-to-End Pipeline
 
-The 15 design domains (+ infrastructure and the meta pipeline orchestrator) map to a complete chip
+The 16 design domains (+ infrastructure and the meta pipeline orchestrator) map to a complete chip
 design pipeline:
 
 ```mermaid
@@ -68,7 +69,7 @@ flowchart TD
     VER & FOR --> SYN[6. Logic Synthesis]
     SYN --> DFT[7. DFT] --> PD[8. Physical Design]
     PD <--> STA[9. STA]
-    PD --> TO([Tape-out])
+    PD --> TO([Tape-out]) --> SVAL[16. Silicon Validation / Debug]
     ARCH --> SOC[10. SoC IP Integration]
     ARCH --> MEM[11. Memory IP Design]
     MEM -- "macros + views" --> DFT & PD & STA
@@ -106,7 +107,7 @@ The same map in plain text:
       │                       ▼                       │
       │              [8. Physical Design] ◄──► [9. STA]
       │                       │
-      │                   [Tape-out]
+      │                   [Tape-out] ──► [16. Silicon Validation / Debug]
       │
       ├──► [10. SoC IP Integration]  (if SoC-level work)
       ├──► [11. Memory IP Design]    ──► macros + views ──► DFT / PD / STA

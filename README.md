@@ -124,6 +124,7 @@ packages.
 | `chip-design-soc` | SoC IP Integration | Qualify IPs, configure bus fabric, run chip-level sim |
 | `chip-design-memory-ip` | Memory IP Design | Select SRAM/RF/ROM macros, architect banking & ECC, allocate repair, qualify views |
 | `chip-design-power-intent` | Power Intent / UPF | Author IEEE 1801 UPF domains, PST, isolation/level-shifter/retention strategies, static LP checks & PA sim |
+| `chip-design-silicon-val` | Silicon Validation / Debug | Lab/ATE bring-up, STIL/WGL pattern correlation, PVT shmoo characterization, scan-dump triage & sign-off |
 | `chip-design-compiler` | Compiler Toolchain | Build LLVM/GCC backend, assembler, linker, runtime for custom ISA |
 | `chip-design-firmware` | Embedded Firmware | BSP, HAL drivers, RTOS integration, firmware validation |
 | `chip-design-fpga` | FPGA Emulation | Port ASIC to FPGA, bring up hardware, validate SW on prototype |

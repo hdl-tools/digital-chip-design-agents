@@ -3449,8 +3449,9 @@ def test_power_intent_review_fixes():
 
     master_index = _read(REPO_ROOT / "docs" / "MASTER_INDEX.md")
     assert "chip-design-power-intent" in master_index
-    assert "17 Orchestrators" in master_index
-    assert "18 Skill Files" in master_index
+    assert "chip-design-silicon-val" in master_index
+    assert "18 Orchestrators" in master_index
+    assert "19 Skill Files" in master_index
 
 
 # ── Item 12: Silicon Validation / Debug Plugin (chip-design-silicon-val) ─────
