@@ -73,25 +73,30 @@ flowchart TD
     GDS([Tape-out / GDS II])
     SOC["10 · SoC integration"]:::integ
     MEM["11 · Memory IP<br/>macros, ECC, repair, views"]:::integ
-    CC["12 · Compiler toolchain"]:::sw
-    FW["13 · Embedded firmware"]:::sw
-    FPGA["14 · FPGA emulation"]:::sw
+    UPF["12 · Power intent / UPF<br/>domains, PST, ISO/LS, LP"]:::impl
+    CC["13 · Compiler toolchain"]:::sw
+    FW["14 · Embedded firmware"]:::sw
+    FPGA["15 · FPGA emulation"]:::sw
+    SVAL["16 · Silicon validation<br/>bring-up, ATE, PVT shmoo"]:::sw
+    AMS["17 · AMS integration<br/>analog IP, Verilog-A/RNM, co-sim"]:::integ
     META{{"Pipeline orchestrator<br/>fix_request loop · refinement replay"}}:::support
 
     INFRA -.-> SPEC --> ARCH
-    ARCH --> RTL & HLS & SOC & MEM & CC & FPGA
+    ARCH --> RTL & HLS & SOC & MEM & UPF & AMS & CC & FPGA
     HLS --> RTL
     RTL --> VER & FOR
     VER & FOR --> SYN
     SYN --> DFT --> PD
     PD <--> STA
     MEM --> DFT & PD & STA
-    PD --> GDS --> FW
+    UPF --> SYN & PD & STA & DFT
+    AMS --> SOC & VER & PD & FW
+    PD --> GDS --> FW & SVAL
     CC --> FW
 
-    VER -. "DUT bug: fix_request" .-> META
-    FOR -. "RTL bug: fix_request" .-> META
-    META -. "fix, then re-verify" .-> RTL
+    VER & FOR -. "DUT bug: fix_request" .-> META
+    STA -. "ECO / SDC / UPF: fix_request" .-> META
+    META -. "fix, then re-verify" .-> RTL & SYN & PD & UPF
     SYN & PD & STA -. "refinement_needed" .-> META
     META -. "refine, then replay" .-> ARCH
 
@@ -296,7 +301,7 @@ for the full schema, distilling workflow, and QoR trend examples.
 
 ```
 digital-chip-design-agents/
-├── .claude-plugin/marketplace.json   ← Marketplace registry (all 16 plugins)
+├── .claude-plugin/marketplace.json   ← Marketplace registry (all 19 plugins)
 ├── plugins/                          ← One isolated directory per plugin (skill + orchestrator)
 ├── ides/                             ← IDE-specific config files (Copilot / Gemini / OpenCode / Codex)
 ├── memory/                           ← Seed knowledge for the central memory root (see memory/README.md)
@@ -313,7 +318,7 @@ digital-chip-design-agents/
 See [CONTRIBUTING.md](CONTRIBUTING.md). PRs welcome for:
 - Improved domain rules or QoR metrics in any SKILL.md
 - New loop-back rules in orchestrators
-- New skill domains (e.g., package/assembly, analog integration)
+- New skill domains (e.g., package/chiplet, hardware security)
 
 CI validates all files on every PR — the validate workflow must pass before merge.
 
