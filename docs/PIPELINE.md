@@ -49,6 +49,7 @@ and criteria. `tests/test_agent_contract.py` checks this table against the agent
 | Memory IP | memory_requirements → macro_selection → array_architecture → redundancy_repair → view_generation → integration_prep → memory_signoff |
 | Power intent / UPF | power_architecture → upf_authoring → static_lp_checks → power_aware_sim → power_intent_signoff |
 | Silicon validation | bringup_prep → ate_pattern_bringup → silicon_characterization → failure_triage → silicon_signoff |
+| AMS integration | analog_ip_qualification → behavioral_modeling → mixed_signal_cosim → peripheral_fw_handoff → ams_signoff |
 | Compiler toolchain | isa_analysis → backend_dev → assembler_dev → linker_config → runtime_libs → toolchain_validation → toolchain_signoff |
 | Embedded firmware | bsp_development → peripheral_drivers → rtos_integration → driver_validation → system_integration → firmware_signoff |
 | FPGA emulation | rtl_adaptation → partitioning → fpga_synthesis → bring_up → sw_validation → proto_signoff |
@@ -56,7 +57,7 @@ and criteria. `tests/test_agent_contract.py` checks this table against the agent
 
 ## End-to-End Pipeline
 
-The 16 design domains (+ infrastructure and the meta pipeline orchestrator) map to a complete chip
+The 17 design domains (+ infrastructure and the meta pipeline orchestrator) map to a complete chip
 design pipeline:
 
 ```mermaid
@@ -75,6 +76,8 @@ flowchart TD
     MEM -- "macros + views" --> DFT & PD & STA
     ARCH --> UPF[12. Power Intent / UPF]
     UPF -- "UPF + PST" --> SYN & PD & STA & DFT
+    ARCH --> AMS[17. AMS Integration]
+    AMS -- "AMS models + signoff" --> SOC & VER & PD & FW
     ARCH --> CC[13. Compiler Toolchain] --> FW[14. Embedded Firmware]
     ARCH --> FPGA[15. FPGA Emulation]
     META{{Meta / Pipeline Orchestrator}}
@@ -114,7 +117,8 @@ The same map in plain text:
       ├──► [12. Power Intent / UPF]  ──► UPF + PST ──► Synthesis / PD / STA / DFT
       ├──► [13. Compiler Toolchain]  (if custom CPU)
       ├──► [14. Embedded Firmware]
-      └──► [15. FPGA Emulation]      (pre-silicon SW dev)
+      ├──► [15. FPGA Emulation]      (pre-silicon SW dev)
+      └──► [17. AMS Integration]     ──► AMS models + signoff ──► SoC / Verification / PD / FW
 ```
 
 ## Cross-Domain Loops

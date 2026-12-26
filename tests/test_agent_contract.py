@@ -3450,8 +3450,9 @@ def test_power_intent_review_fixes():
     master_index = _read(REPO_ROOT / "docs" / "MASTER_INDEX.md")
     assert "chip-design-power-intent" in master_index
     assert "chip-design-silicon-val" in master_index
-    assert "18 Orchestrators" in master_index
-    assert "19 Skill Files" in master_index
+    assert "chip-design-ams" in master_index
+    assert "19 Orchestrators" in master_index
+    assert "20 Skill Files" in master_index
 
 
 # ── Item 12: Silicon Validation / Debug Plugin (chip-design-silicon-val) ─────
@@ -3494,7 +3495,7 @@ def test_silicon_val_plugin_contract():
 def test_silicon_val_review_fixes():
     """Verify Important final-review findings:
     (1) silicon-val-orchestrator Loop-Back Rules never loop back on `input_setup` (only escalate);
-    (2) README.md header/At a Glance/pipeline counts match 18 plugins / 19 skills / 16 domains."""
+    (2) README.md header/At a Glance/pipeline counts match 19 plugins / 20 skills / 17 domains."""
     orch = _read(REPO_ROOT / "plugins" / "silicon-val" / "agents" / "silicon-val-orchestrator.md")
     loop_back = orch.split("## Loop-Back Rules", 1)[1].split("\n## ", 1)[0]
     for line in loop_back.splitlines():
@@ -3502,10 +3503,10 @@ def test_silicon_val_review_fixes():
             assert "escalate" in line, f"input_setup must escalate, not loop back: {line}"
 
     readme = _read(REPO_ROOT / "README.md")
-    assert "18 plugins · 19 skill files · 16 chip-design domains" in readme
-    assert "**18** plugins | **18** orchestrator agents | **19** skills" in readme
-    assert "**16** chip-design domains" in readme
-    assert "The 16 design domains" in readme
+    assert "19 plugins · 20 skill files · 17 chip-design domains" in readme
+    assert "**19** plugins | **19** orchestrator agents | **20** skills" in readme
+    assert "**17** chip-design domains" in readme
+    assert "The 17 design domains" in readme
 
 
 # ── Item 12: AMS Integration Plugin (chip-design-ams) ────────────────────────
