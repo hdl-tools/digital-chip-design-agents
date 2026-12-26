@@ -47,6 +47,7 @@ and criteria. `tests/test_agent_contract.py` checks this table against the agent
 | STA | constraint_validation → multi_corner_analysis → path_analysis → exception_review → eco_guidance → sta_signoff |
 | SoC integration | ip_procurement → ip_configuration → bus_fabric_setup → top_integration → chip_level_sim → integration_signoff |
 | Memory IP | memory_requirements → macro_selection → array_architecture → redundancy_repair → view_generation → integration_prep → memory_signoff |
+| Power intent / UPF | power_architecture → upf_authoring → static_lp_checks → power_aware_sim → power_intent_signoff |
 | Compiler toolchain | isa_analysis → backend_dev → assembler_dev → linker_config → runtime_libs → toolchain_validation → toolchain_signoff |
 | Embedded firmware | bsp_development → peripheral_drivers → rtos_integration → driver_validation → system_integration → firmware_signoff |
 | FPGA emulation | rtl_adaptation → partitioning → fpga_synthesis → bring_up → sw_validation → proto_signoff |
@@ -54,7 +55,7 @@ and criteria. `tests/test_agent_contract.py` checks this table against the agent
 
 ## End-to-End Pipeline
 
-The 14 design domains (+ the meta pipeline orchestrator) map to a complete chip
+The 15 design domains (+ infrastructure and the meta pipeline orchestrator) map to a complete chip
 design pipeline:
 
 ```mermaid
@@ -71,8 +72,10 @@ flowchart TD
     ARCH --> SOC[10. SoC IP Integration]
     ARCH --> MEM[11. Memory IP Design]
     MEM -- "macros + views" --> DFT & PD & STA
-    ARCH --> CC[12. Compiler Toolchain] --> FW[13. Embedded Firmware]
-    ARCH --> FPGA[14. FPGA Emulation]
+    ARCH --> UPF[12. Power Intent / UPF]
+    UPF -- "UPF + PST" --> SYN & PD & STA & DFT
+    ARCH --> CC[13. Compiler Toolchain] --> FW[14. Embedded Firmware]
+    ARCH --> FPGA[15. FPGA Emulation]
     META{{Meta / Pipeline Orchestrator}}
     VER & FOR -. "fix_request" .-> META
     META -. "fix, then re-verify" .-> RTL
@@ -107,9 +110,10 @@ The same map in plain text:
       │
       ├──► [10. SoC IP Integration]  (if SoC-level work)
       ├──► [11. Memory IP Design]    ──► macros + views ──► DFT / PD / STA
-      ├──► [12. Compiler Toolchain]  (if custom CPU)
-      ├──► [13. Embedded Firmware]
-      └──► [14. FPGA Emulation]      (pre-silicon SW dev)
+      ├──► [12. Power Intent / UPF]  ──► UPF + PST ──► Synthesis / PD / STA / DFT
+      ├──► [13. Compiler Toolchain]  (if custom CPU)
+      ├──► [14. Embedded Firmware]
+      └──► [15. FPGA Emulation]      (pre-silicon SW dev)
 ```
 
 ## Cross-Domain Loops
@@ -119,11 +123,12 @@ file, `plugins/meta/agents/pipeline-orchestrator.md`, holds the rules.
 
 - **Fix loop (multi-servicer via `route_to`).** Verification or formal files a `fix_request`
   for a DUT bug (`route_to: "rtl-design"`, default when absent); STA files a `fix_request`
-  with `route_to: "pd"` (ECO batch ≤ 2% cells) or `route_to: "synthesis"` (synthesis/SDC
-  timing/power fix). The pipeline orchestrator dispatches the routed servicer (`rtl-design`,
-  `synthesis`, or `pd`), verifies closure (`rtl_response` or `servicer_response`), and re-runs
-  the originating detector (`created_by`), up to `pipeline_config.max_cross_domain_iterations`
-  times (default 3) before it escalates.
+  with `route_to: "pd"` (ECO batch ≤ 2% cells), `route_to: "synthesis"` (synthesis/SDC
+  timing/power fix), or `route_to: "power-intent"` (missing UPF isolation/level-shifter
+  strategy). The pipeline orchestrator dispatches the routed servicer (`rtl-design`,
+  `synthesis`, `pd`, or `power-intent`), verifies closure (`rtl_response` or
+  `servicer_response`), and re-runs the originating detector (`created_by`), up to
+  `pipeline_config.max_cross_domain_iterations` times (default 3) before it escalates.
 - **Architecture refinement.** Synthesis, PD or STA set `architecture.refinement_needed` when a
   constraint cannot be met at their level. When no `fix_request` is open, the pipeline
   orchestrator re-runs architecture in refinement mode, marks the downstream sign-offs it

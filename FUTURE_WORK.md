@@ -295,14 +295,19 @@ approval is required).
 The following domains are adjacent to the current 16-plugin pipeline and are not yet covered.
 Each represents a distinct discipline with its own toolchain and sign-off criteria.
 
-> **Implemented:** *Memory IP Design* was previously an unlisted gap and shipped as
-> `chip-design-memory-ip` (16th plugin). It owns memory macro selection, array
-> architecture, redundancy/repair, and view QA, deferring MBIST insertion to DFT,
-> floorplanning to PD, and timing sign-off to STA.
+> **Implemented:**
+> - *Memory IP Design* shipped as `chip-design-memory-ip` (16th plugin). It owns memory macro
+>   selection, array architecture, redundancy/repair, and view QA, deferring MBIST insertion to
+>   DFT, floorplanning to PD, and timing sign-off to STA.
+> - *Power Intent / UPF* shipped as `chip-design-power-intent` (17th plugin). It owns IEEE 1801
+>   UPF 2.1/3.0 power domains, PST, isolation/level-shifter/retention/power-switch strategies,
+>   static LP checks, and power-aware simulation (plus `route_to: "power-intent"` fix dispatch),
+>   deferring cell mapping to Synthesis, power grid/IR drop to PD, multi-voltage timing to STA,
+>   and retention/isolation scan to DFT.
 
 | Domain | Rationale | Key tools |
 |--------|-----------|-----------|
-| **Power Intent / UPF** | Multi-voltage, low-power design (UPF/CPF authoring, power domain verification, isolation/retention cell insertion). Mandatory for mobile/IoT chips and not covered by RTL, Synthesis, or PD agents. | Synopsys MVSIM, Cadence CPF tools, open-source: uvmf-power |
+| ~~**Power Intent / UPF**~~ ✓ DONE | Shipped as `chip-design-power-intent` (17th plugin). | Synopsys VC LP / VCS NLP / MVSIM, Cadence Conformal LP / Xcelium PA, Questa PA |
 | **Silicon Validation / Debug** | Post-silicon failure analysis, ATE interface bring-up, scan dump triage, silicon characterisation. Completely unaddressed by any current agent. | Teradyne UltraFLEX, Advantest V93000, internal ATE scripts |
 | **Package & Chiplet / 2.5D-3D** | Die-to-die interface definition (UCIe, HBM), bump/RDL floorplanning, package-level SI/PI analysis. Distinct from chip-level PD. | Cadence Sigrity, Synopsys 3DIC Compiler, open-source: KiCad |
 | **Security / Hardware Roots-of-Trust** | Side-channel analysis (power/EM), fault injection modelling, secure boot ROM design, PUF integration. Cross-cuts RTL and firmware but warrants its own specialist agent. | ChipWhisperer, SideChannelMarvels, Synopsys DesignWare Security |

@@ -381,20 +381,57 @@ Applies to every report you make: a stage result, an escalation, and the final s
    Withholding signoff (item 7) never means withholding the hand-off.
 <!-- END SHARED:reporting-contract -->
 
-## Memory — Experience Record
+## Memory
 
-Resolve `<MEM>` via `memory_root.py` (or `<repo>/memory` in a checkout) and append/upsert a JSONL record in `<MEM>/power-intent/experiences.jsonl` on every termination path:
+**Memory root (`<MEM>`).** Resolve the memory root once at session start, in priority
+order: (1) an explicit `--memory-root`, (2) the `$CHIP_DESIGN_MEMORY_ROOT` environment
+variable, (3) the central default
+`${XDG_DATA_HOME:-$HOME/.local/share}/chip-design-agents/digital/memory`, (4) the in-repo
+`memory/` seed as a last resort. Use the resolved absolute path as `<MEM>` for every memory
+read/write below — never the literal `memory/` directory. Get it from the resolver,
+`memory_root.py`. The repo-relative path exists only in a checkout of this repository, so
+fall back to the Claude Code plugin cache, then to the copy every installer places in the
+user's data directory:
 
+```bash
+R=plugins/infrastructure/skills/memory-keeper/memory_root.py
+[ -f "$R" ] || R=$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/chip-design-infrastructure/*/skills/memory-keeper/memory_root.py 2>/dev/null | sort -V | tail -1)
+[ -n "$R" ] || R="${LOCALAPPDATA:-${XDG_DATA_HOME:-$HOME/.local/share}}/chip-design-agents/digital/bin/memory_root.py"
+[ -f "$R" ] && python3 "$R"
+```
+
+`<MEM>` is the single line on stdout. Do not discard stderr: the resolver reports there a
+project `memory/` tree from an earlier release that is not the root in use, and domains due for
+the memory-keeper skill. Repeat what it prints there in your report (a project-memory warning
+also in the experience record's `notes`); do not switch roots on your own. If no resolver is
+found or it exits non-zero, use `$CHIP_DESIGN_MEMORY_ROOT` if it is set; otherwise STOP and
+report that the memory root could not be resolved, naming the paths tried and the fix (re-run
+the installer, which installs the resolver, or set `CHIP_DESIGN_MEMORY_ROOT`). Never guess a
+path or fall back to a literal `memory/` directory. See the memory-keeper skill's "Memory Root Resolution" section.
+
+
+### Read (session start)
+Before beginning `power_architecture`, read `<MEM>/power-intent/knowledge.md` if it exists.
+Incorporate its guidance into stage decisions — especially known UPF failure patterns,
+successful tool flags, and LP/PA quirks. If the file does not exist, proceed
+without it, and say so in the experience record's `notes`: an absent file usually means the memory root was never seeded with the curated knowledge, which `memory_root.py --init` copies in without overwriting.
+
+
+**Optional — semantic experience lookup.** If the `query_experiences` MCP tool (from the `chip-design-memory` server) is available, before the first stage call it with `domain="power-intent"`, the current goal or failing-stage issue as `query`, and any known `filters` (`pdk`, `tool_used`, `design_name`). Use the ranked prior fixes to inform stage decisions; the result's `backend`/`fell_back` flags indicate whether ranking was semantic or keyword. If the tool is unavailable, proceed with `knowledge.md` only — this augments, never replaces, the `knowledge.md` read.
+
+### Write (session end)
+After signoff (or on escalation/abandon), upsert (create or replace by `run_id`) one JSON line in
+`<MEM>/power-intent/experiences.jsonl`:
 ```json
 {
-  "run_id": "<YYYYMMDDTHHMMSSZ>-<design_name>-power-intent",
+  "run_id": "<from state>",
   "timestamp": "<ISO-8601>",
   "domain": "power-intent",
-  "design": "<design_name>",
-  "pdk": "<pdk>",
-  "tool": "<vc_static_shell | lec | qverify | tclsh>",
-  "stages_completed": ["power_architecture", "upf_authoring", "static_lp_checks", "power_aware_sim", "power_intent_signoff"],
-  "signoff_achieved": false,
+  "design_name": "<from state>",
+  "pdk": "<from state if known, else null>",
+  "tool_used": "<vc_static_shell | lec | qverify | tclsh>",
+  "stages_completed": ["<stage>", "..."],
+  "loop_backs": {"<stage>": "<count>", "..."},
   "key_metrics": {
     "power_domains": null,
     "static_lp_errors": null,
@@ -402,11 +439,16 @@ Resolve `<MEM>` via `memory_root.py` (or `<repo>/memory` in a checkout) and appe
     "missing_ls_count": null,
     "pa_sim_pass_rate_pct": null
   },
-  "issues_and_fixes": [],
-  "notes": "<one-paragraph summary>"
+  "issues_encountered": ["<description>", "..."],
+  "fixes_applied": ["<description>", "..."],
+  "signoff_achieved": false,
+  "supersedes": null,
+  "notes": "<free-text observations; name any result this run superseded>"
 }
 ```
-Set `signoff_achieved: true` only when `power_intent_signoff` passes all criteria; on escalation, abandonment, interruption, or any partial run it stays `false`. Create the file and parent directories if they do not exist.
+Set `signoff_achieved: true` only when `power_intent_signoff` passes all criteria; on escalation, abandonment, interruption, or any partial run it stays `false`.
+If the flow ends before signoff (interrupted, error, max turns exceeded), write the record immediately with the stages completed so far and `signoff_achieved: false`. Do not wait for a terminal signoff state.
+Create the file and parent directories if they do not exist.
 
 ## Design State
 
