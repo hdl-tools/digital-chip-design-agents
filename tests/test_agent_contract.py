@@ -2777,7 +2777,7 @@ OWN_DOMAIN_KEY = {
     "architecture": "architecture", "compiler": "compiler", "dft": "dft",
     "firmware": "firmware", "formal": "verification_status", "fpga": "fpga",
     "hls": "hls", "infrastructure": "environment", "memory-ip": "memory_ip",
-    "pd": "pd", "rtl-design": "rtl", "soc": "soc", "sta": "sta",
+    "pd": "pd", "power-intent": "power_intent", "rtl-design": "rtl", "soc": "soc", "sta": "sta",
     "synthesis": "synthesis", "verification": "verification_status",
 }
 CHECKPOINT_GATE = re.compile(
