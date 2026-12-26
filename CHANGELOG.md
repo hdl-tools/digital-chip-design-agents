@@ -2,6 +2,37 @@
 
 ## [Unreleased]
 
+## [1.12.0] — 2026-12-26
+
+Multi-servicer cross-domain fix dispatch (`route_to`, #180) and the 17th plugin — **Power
+Intent / UPF** (`chip-design-power-intent`, #181). Highlights:
+
+- **Multi-servicer fix dispatch (`route_to`, #180).**
+  - Constrained `$defs.fixRequest.route_to` in `docs/design_state.schema.json` to an explicit
+    enum (`rtl-design | synthesis | pd | power-intent`; absent defaults to `rtl-design`),
+    extended `failure_class` with `timing | power_area | drc_lvs`, and added optional
+    `servicer_response` (required non-null when `status == "fixed"` for non-RTL servicers;
+    backward-compatible with `format_version: "1.5"`).
+  - Updated `plugins/meta/agents/pipeline-orchestrator.md` (`dispatch_to_producer`,
+    `await_completion`, `re_verify`, `check_iteration_cap`) and
+    `plugins/meta/skills/pipeline-orchestration/SKILL.md` to route fixes by `route_to`,
+    validate `rtl_response` / `servicer_response`, and re-verify `sta-orchestrator`.
+  - Wired live `sta → pd` (ECO batches ≤ 2% cells) and `sta → synthesis` (SDC/synthesis-level
+    timing/power fixes) loops across `sta-orchestrator`, `physical-design-orchestrator`, and
+    `synthesis-orchestrator`, with positive/negative fixtures and contract tests.
+- **New 17th plugin: Power Intent / UPF (`chip-design-power-intent`, #181).**
+  - Added `plugins/power-intent/` (`plugin.json`, 5-stage IEEE 1801 UPF `SKILL.md`:
+    `power_architecture → upf_authoring → static_lp_checks → power_aware_sim →
+    power_intent_signoff`, and `power-intent-orchestrator.md` synced via
+    `tools/agent_shared_sections.md`).
+  - Integrated `route_to: "power-intent"` into `docs/design_state.schema.json` and
+    `pipeline-orchestrator.md` with fix-request-servicing mode closing via `servicer_response`.
+  - Registered `power-intent` across `memory/power-intent/`, `memory-keeper` (`distill.py`,
+    `memory_root.py`, `SKILL.md`), `tools/qor_trends.py`, `.claude-plugin/marketplace.json`,
+    all IDE installers (`install.sh`, `install.ps1`, `bin/install.mjs`, `ides/`),
+    `.github/workflows/validate.yml` (17 plugins/agents/applyto), `docs/PIPELINE.md`,
+    `docs/MASTER_INDEX.md`, `README.md`, and `FUTURE_WORK.md`.
+
 ## [1.11.0] — 2026-12-26
 
 Feasibility-first PPA objective scoring, outcome-weighted memory and QoR trending, opt-in
